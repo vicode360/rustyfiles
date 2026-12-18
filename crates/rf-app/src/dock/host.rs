@@ -1162,6 +1162,16 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     {
         d.middle = Some(middle);
     }
+    let left = host_mut(cx).and_then(|h| h.dock_mut(mon)).and_then(|d| d.left.take());
+    if let Some(left) = &left {
+        left.update(cx, |v, cx| v.visibility_changed(cx));
+    }
+    if let Some(left) = left
+        && let Some(h) = host_mut(cx)
+        && let Some(d) = h.dock_mut(mon)
+    {
+        d.left = Some(left);
+    }
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(dock) = host.dock(mon) else { return };
     let visible = !dock.fullscreen && !dock.tucked;
@@ -2658,6 +2668,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::bin_feed::on_settings(cx);
     super::band_backdrop::on_settings(cx);
     super::hyperisland::on_settings(cx);
+    super::lyrics::on_settings(cx);
     if repaint {
         cx.refresh_windows();
     }
@@ -2978,6 +2989,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::gaps::on_settings(cx);
     // HyperIsland (nothing runs while the setting is off)
     super::hyperisland::on_settings(cx);
+    // Synchronized lyrics on the left island (nothing runs while the setting is off)
+    super::lyrics::on_settings(cx);
     // the Recycle Bin's icon follows the bin (nothing runs while the bin is hidden)
     super::bin_feed::on_settings(cx);
     // the thin dock first so `ThinHost` is ready before `band_backdrop::start` reads its state (issue 1065)

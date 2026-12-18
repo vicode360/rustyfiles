@@ -75,6 +75,8 @@ mod jump_source;
 mod lang_hint;
 mod left;
 pub(crate) mod look;
+// synchronized lyrics on the left island (a setting, off by default)
+pub(crate) mod lyrics;
 mod middle;
 mod notif_model;
 mod notif_state;

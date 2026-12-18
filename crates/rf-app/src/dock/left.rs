@@ -57,6 +57,14 @@ pub struct LeftIsland {
     carry_watch: Option<gpui_kit::Task<()>>,
     /// The release that ended a carry is not a click on the launcher it began on.
     swallow_click: bool,
+    /// Synchronized lyrics are active on the home dock (adds `LYRICS_BLOCK_W` to `base_width`).
+    lyrics_active: bool,
+    /// Pointer is hovering the lyrics block (smoothly expands inline media controls).
+    lyrics_hovered: bool,
+    /// Smoothed hover expansion progress (`0.0..=1.0`, ease-out over 180 ms).
+    lyrics_hover_t: f32,
+    /// Animation task driving `lyrics_hover_t`.
+    lyrics_hover_anim: Option<gpui_kit::Task<()>>,
 }
 
 /// A pressed launcher. `moving`: the pointer has left the place of the press, so it is a drag and no longer a click.
@@ -95,6 +103,18 @@ fn island_at_screen(kind: Kind, at: Option<(i32, i32)>, cx: &App) -> bool {
 const PIN: f32 = plan::BUTTON;
 const PIN_GAP: f32 = 4.0;
 const PIN_START_GAP: f32 = plan::WEATHER_GAP;
+
+/// Synchronized lyrics block on the home dock's left island (dock units): fixed text width + smooth marquee scroll.
+const LYRICS_GAP: f32 = plan::WEATHER_GAP;
+const LYRICS_COVER: f32 = 22.0;
+const LYRICS_COVER_GAP: f32 = 8.0;
+const LYRICS_TEXT_W: f32 = super::lyrics::TEXT_W;
+const LYRICS_PAD_X: f32 = 6.0;
+const LYRICS_BLOCK_W: f32 = LYRICS_GAP + LYRICS_PAD_X * 2.0 + LYRICS_COVER + LYRICS_COVER_GAP + LYRICS_TEXT_W;
+/// Inline media controls revealed smoothly on hover (Previous / Play-Pause / Next).
+const LYRICS_BTN: f32 = 22.0;
+const LYRICS_BTN_GAP: f32 = 2.0;
+const LYRICS_CONTROLS_W: f32 = 6.0 + 3.0 * LYRICS_BTN + 2.0 * LYRICS_BTN_GAP;
 
 /// What `n` launchers add to the island's width.
 pub(super) fn pins_extra(n: usize) -> f32 {
@@ -136,6 +156,10 @@ impl LeftIsland {
             carry: None,
             carry_watch: None,
             swallow_click: false,
+            lyrics_active: mon.is_home() && super::lyrics::current(cx).is_some(),
+            lyrics_hovered: false,
+            lyrics_hover_t: 0.0,
+            lyrics_hover_anim: None,
         };
         me.sync_hover_grow(cx);
         me.set_weather_source(city, location, cx);
@@ -158,7 +182,71 @@ impl LeftIsland {
             return plan::left_width_secondary(self.search);
         }
         let temp = self.weather.map(|o| o.text());
-        plan::left_width_lines(temp.as_deref(), self.condition_text())
+        let lyrics_w = if self.lyrics_active { LYRICS_BLOCK_W + LYRICS_CONTROLS_W * self.lyrics_hover_t } else { 0.0 };
+        plan::left_width_lines(temp.as_deref(), self.condition_text()) + lyrics_w
+    }
+
+    /// Syncs lyrics active state (and optionally clears stale hover on hide/show), resizing only when needed.
+    fn sync_lyrics(&mut self, reset_hover: bool, cx: &mut Context<Self>) {
+        let active = self.mon.is_home() && super::lyrics::current(cx).is_some();
+        let mut resize = std::mem::replace(&mut self.lyrics_active, active) != active;
+        if (!active || reset_hover) && (self.lyrics_hovered || self.lyrics_hover_t > 0.0) {
+            self.lyrics_hovered = false;
+            self.lyrics_hover_t = 0.0;
+            self.lyrics_hover_anim = None;
+            resize = true;
+        }
+        if resize {
+            self.report_width(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn lyrics_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_lyrics(false, cx);
+    }
+
+    pub fn visibility_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_lyrics(true, cx);
+    }
+
+    /// Smoothly expands or collapses the inline media controls (`Previous / Play-Pause / Next`) when hovering the lyrics pill.
+    fn lyrics_hover(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.lyrics_hovered == on {
+            return;
+        }
+        self.lyrics_hovered = on;
+        let target = if on { 1.0f32 } else { 0.0f32 };
+        let start = self.lyrics_hover_t;
+        if !crate::settings::animations() {
+            self.lyrics_hover_t = target;
+            self.lyrics_hover_anim = None;
+            self.report_width(cx);
+            cx.notify();
+            return;
+        }
+        let began = Instant::now();
+        let dur_ms = 180.0f32;
+        self.lyrics_hover_anim = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                let p = (began.elapsed().as_secs_f32() * 1000.0 / dur_ms).clamp(0.0, 1.0);
+                let eased = super::lyrics::ease_out_cubic(p);
+                let val = start + (target - start) * eased;
+                let done = p >= 1.0;
+                let keep = this
+                    .update(cx, |me, cx| {
+                        me.lyrics_hover_t = if done { target } else { val };
+                        me.report_width(cx);
+                        cx.notify();
+                        !done
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
     }
 
     /// The left button went down on a launcher. Nothing shows yet: it is a click until the pointer moves away. From here the pointer
@@ -786,6 +874,147 @@ impl Render for LeftIsland {
                 .child(text)
         });
 
+        // Synchronized lyrics block on the home dock (horizontal only): album cover + smooth Lyricify-style slide/fade +
+        // marquee scroll (never cuts off with "..."), plus hover-expanded Previous / Play-Pause / Next controls.
+        let lyrics = (self.mon.is_home() && !vertical).then(|| super::lyrics::current(cx)).flatten().map(|ly| {
+            let hover = pal.hover_fill().hsla();
+            let text_col_color = pal.text().hsla();
+            let alpha = weather_alpha * if ly.playing || self.lyrics_hovered { 1.0 } else { 0.68 };
+            let tr = ly.transition;
+            let ht = self.lyrics_hover_t;
+            let icon_or_cover: AnyElement = match ly.cover {
+                Some(im) => gpui_kit::img(im).size(px(LYRICS_COVER * k)).rounded(px(5. * k)).flex_shrink_0().into_any_element(),
+                None => div()
+                    .size(px(LYRICS_COVER * k))
+                    .rounded(px(5. * k))
+                    .bg(plate)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(Icon::new(L::Music).size(px(13. * k)).text_color(text_col_color))
+                    .into_any_element(),
+            };
+            // Primary line: outgoing line slides up and fades out while the new line glides up and fades in.
+            // Uses `whitespace_nowrap` + smooth horizontal marquee offset so long verses are never truncated with "...".
+            let primary_row = div()
+                .relative()
+                .w_full()
+                .h(px(16.5 * k))
+                .overflow_hidden()
+                .children(ly.prev_primary.map(|prev| {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(-14.0 * tr * k))
+                        .whitespace_nowrap()
+                        .text_size(px(12.5 * k))
+                        .line_height(px(16. * k))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(text_col_color)
+                        .opacity(1.0 - tr)
+                        .child(prev)
+                }))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(-ly.scroll_primary * k))
+                        .top(px(12.0 * (1.0 - tr) * k))
+                        .whitespace_nowrap()
+                        .text_size(px(12.5 * k))
+                        .line_height(px(16. * k))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(text_col_color)
+                        .opacity(tr)
+                        .child(ly.primary),
+                );
+            let secondary_row = (!ly.secondary.is_empty()).then(|| {
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(13.5 * k))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(-ly.scroll_secondary * k))
+                            .top(px(5.0 * (1.0 - tr) * k))
+                            .whitespace_nowrap()
+                            .text_size(px(10.5 * k))
+                            .line_height(px(13. * k))
+                            .text_color(secondary)
+                            .opacity(0.6 + 0.4 * tr)
+                            .child(ly.secondary),
+                    )
+            });
+            let text_col = v_flex()
+                .w(px(LYRICS_TEXT_W * k))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .child(primary_row)
+                .children(secondary_row);
+
+            let media_btn = |id: &'static str, icon: L, enabled: bool, cmd: rf_win::sysstatus::media::Transport| {
+                div()
+                    .id(id)
+                    .size(px(LYRICS_BTN * k))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .rounded(px(6. * k))
+                    .opacity(if enabled { 1.0 } else { 0.4 })
+                    .when(enabled, |d| {
+                        d.cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .active(move |s| s.bg(plate))
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                super::lyrics::send_transport(cmd, cx);
+                            })
+                    })
+                    .child(Icon::new(icon).size(px(12.5 * k)).text_color(text_col_color))
+            };
+            let controls = (ht > 0.01).then(|| {
+                use rf_win::sysstatus::media::Transport;
+                h_flex()
+                    .w(px(LYRICS_CONTROLS_W * ht * k))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .opacity(ht)
+                    .items_center()
+                    .justify_end()
+                    .gap(px(LYRICS_BTN_GAP * k))
+                    .child(media_btn("dock-lyrics-prev", L::SkipBack, ly.can_previous, Transport::Previous))
+                    .child(media_btn("dock-lyrics-play", if ly.playing { L::Pause } else { L::Play }, ly.can_toggle, Transport::PlayPause))
+                    .child(media_btn("dock-lyrics-next", L::SkipForward, ly.can_next, Transport::Next))
+            });
+
+            h_flex()
+                .id("dock-left-lyrics")
+                .ml(px(LYRICS_GAP * k))
+                .px(px(LYRICS_PAD_X * k))
+                .h(px(plan::SEARCH_H * k))
+                .gap(px(LYRICS_COVER_GAP * k))
+                .items_center()
+                .rounded(px(8. * k))
+                .opacity(alpha)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_hover(cx.listener(|me, on: &bool, _, cx| me.lyrics_hover(*on, cx)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                    super::lyrics::send_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
+                })
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                    cx.stop_propagation();
+                    super::lyrics::send_transport(rf_win::sysstatus::media::Transport::Next, cx);
+                })
+                .child(icon_or_cover)
+                .child(text_col)
+                .children(controls)
+        });
+
         // The launchers at the island's right end: the island's own (apps dropped on it, which stand here whether they run or not)
         // and, with the setting, the middle island's pinned apps that are not running (issue 137). A click starts the app or brings
         // its window, a right click opens its menu, as on the middle island; a running one has the middle island's mark under it.
@@ -878,7 +1107,7 @@ impl Render for LeftIsland {
             // the desktop, or the Start panel, whose classic apps are dragged as their shortcut files). The island lights up under it.
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill).rounded(px(rf_win::dock::layout::radius() * k)))
             .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| super::own_pins::pin_left_paths(paths.paths().to_vec(), cx)))
-            .child(h_flex().size_full().when(!vertical, |d| d.px(px(plan::SIDE_PAD * k))).when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k))).items_center().when(show_logo, |d| d.child(logo)).children(search).children(weather).children(launchers))
+            .child(h_flex().size_full().when(!vertical, |d| d.px(px(plan::SIDE_PAD * k))).when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k))).items_center().when(show_logo, |d| d.child(logo)).children(search).children(weather).children(lyrics).children(launchers))
     }
 }
 

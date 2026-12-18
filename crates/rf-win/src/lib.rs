@@ -157,6 +157,8 @@ pub mod watch;
 pub mod weather;
 // the weather from Windows' location service instead of a typed city (see the module)
 pub mod weather_location;
+// synchronized lyrics for the dock from LRCLIB (see the module)
+pub mod lyrics;
 pub mod window;
 pub mod winkey;
 pub mod volume;
