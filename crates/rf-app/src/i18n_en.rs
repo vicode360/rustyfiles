@@ -3555,5 +3555,7 @@ pub const EN: &[(&str, &str)] = &[
     // Restart and shut down without asking first (issue 3196)
     ("Yeniden başlat ve kapat sormadan çalışsın", "Restart and shut down without asking first"),
     ("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır", "Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu"),
+    ("Senkronize şarkı sözleri", "Synchronized lyrics"),
+    ("Çalan şarkının senkronize sözlerini (Spotify ve diğer oynatıcılardan, LRCLIB üzerinden) sol adada gösterir. Tıklayınca oynatır/duraklatır, orta tıkla sonraki şarkıya geçer.", "Shows synchronized lyrics for the playing track (from Spotify and other players, via LRCLIB) on the left island. Click to play/pause, middle-click for the next track."),
 ];
 

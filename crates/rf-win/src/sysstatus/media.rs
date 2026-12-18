@@ -275,9 +275,73 @@ impl Media {
     }
 }
 
+/// Whether an SMTC AppUserModelID belongs to a dedicated music player (Spotify, Apple Music, YouTube Music desktop/PWA, etc.).
+pub fn is_dedicated_music_app(aumid: &str) -> bool {
+    let raw = aumid.trim().to_ascii_lowercase();
+    let app = app_name(aumid).to_ascii_lowercase();
+    const MUSIC_TOKENS: &[&str] = &[
+        "spotify",
+        "applemusic",
+        "apple music",
+        "itunes",
+        "cider",
+        "youtubemusic",
+        "youtube music",
+        "ytmdesktop",
+        "youtube-music",
+        "pear-desktop",
+        // Official YouTube Music Chrome/Edge/Brave PWA app id
+        "cinhimbnkkaeohfgghhklpknlkffjgod",
+        "tidal",
+        "deezer",
+        "amazonmusic",
+        "amazon music",
+        "qobuz",
+        "soundcloud",
+        "foobar2000",
+        "musicbee",
+        "aimp",
+        "winamp",
+        "dopamine",
+    ];
+    MUSIC_TOKENS.iter().any(|tok| raw.contains(tok) || app.contains(tok))
+}
+
+/// Whether an SMTC AppUserModelID belongs to a web browser.
+pub fn is_browser_app(aumid: &str) -> bool {
+    let raw = aumid.trim().to_ascii_lowercase();
+    let app = app_name(aumid).to_ascii_lowercase();
+    const BROWSERS: &[&str] = &[
+        "chrome", "msedge", "edge", "brave", "firefox", "opera", "vivaldi", "zen", "arc", "waterfox", "floorp", "librewolf", "chromium", "thorium", "yandex",
+    ];
+    BROWSERS.iter().any(|b| app == *b || raw.contains(b))
+}
+
+/// Whether an SMTC session should feed the dock's synchronized lyrics:
+/// - Dedicated music apps (Spotify, Apple Music, YouTube Music app/PWA, Tidal, Deezer, etc.) are always allowed.
+/// - Web browser sessions are allowed ONLY when `album` is non-empty (YouTube Music / Spotify Web / Apple Music Web populate
+///   `AlbumTitle`, whereas regular YouTube videos, Twitch, Reels, Netflix, etc. leave it empty).
+/// - All other video/media apps are excluded.
+pub fn is_music_source(aumid: &str, album: &str) -> bool {
+    if is_dedicated_music_app(aumid) {
+        return true;
+    }
+    is_browser_app(aumid) && !album.trim().is_empty()
+}
+
 /// Follows the media session (see the module docs). `callback` runs on the media thread: at once with the first reading, then at
 /// every change.
 pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> Media {
+    subscribe_inner(callback, false)
+}
+
+/// Like [`subscribe`], but scans all Windows SMTC sessions and follows only music players (Spotify, Apple Music, YouTube Music,
+/// etc.), ignoring regular browser videos and non-music apps even when they briefly become the system's current session.
+pub fn subscribe_music(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> Media {
+    subscribe_inner(callback, true)
+}
+
+fn subscribe_inner(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static, music_only: bool) -> Media {
     let (tx, rx) = channel::<Msg>();
     let wake = tx.clone();
     let spawned = std::thread::Builder::new().name("rf-media".into()).spawn(move || {
@@ -305,7 +369,7 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                 Ok(())
             }))
             .ok();
-        let mut state = Reader { wake: wake.clone(), current: None, art: ArtState::new(), pick: None };
+        let mut state = Reader { wake: wake.clone(), current: None, art: ArtState::new(), pick: None, music_only };
         let mut last: Option<MediaSnapshot> = None;
         let tell = |s: MediaSnapshot, last: &mut Option<MediaSnapshot>| {
             if last.as_ref() != Some(&s) {
@@ -363,7 +427,7 @@ pub fn read_once() -> MediaSnapshot {
     init_mta();
     let Some(mgr) = manager() else { return MediaSnapshot::default() };
     let (tx, _rx) = channel::<Msg>();
-    Reader { wake: tx, current: None, art: ArtState::new(), pick: None }.read(&mgr)
+    Reader { wake: tx, current: None, art: ArtState::new(), pick: None, music_only: false }.read(&mgr)
 }
 
 /// What the thread keeps between two readings: the session its handlers are on, and the artwork it has decoded.
@@ -373,6 +437,8 @@ struct Reader {
     art: ArtState,
     /// The program (its AppUserModelID) the user turned the card to; `None`: the one the system calls current.
     pick: Option<String>,
+    /// When true, ignores non-music sessions (videos, games, etc.) and prefers playing music apps across all sessions.
+    music_only: bool,
 }
 
 fn id_of(s: &GlobalSystemMediaTransportControlsSession) -> String {
@@ -407,14 +473,58 @@ impl Reader {
         self.pick = next_source(all.len(), shown).and_then(|i| all.get(i)).map(id_of);
     }
 
+    fn pick_music_session(
+        &self,
+        all: &[GlobalSystemMediaTransportControlsSession],
+        sys_current: Option<&str>,
+    ) -> Option<GlobalSystemMediaTransportControlsSession> {
+        let prev_id = self.current.as_ref().map(|(_, id, ..)| id.as_str());
+        all.iter()
+            .filter_map(|s| {
+                let id = id_of(s);
+                let allowed = is_dedicated_music_app(&id)
+                    || (is_browser_app(&id) && {
+                        let album = s
+                            .TryGetMediaPropertiesAsync()
+                            .ok()
+                            .and_then(|op| op.join().ok())
+                            .and_then(|p| p.AlbumTitle().ok())
+                            .map(|a| a.to_string())
+                            .unwrap_or_default();
+                        is_music_source(&id, &album)
+                    });
+                if !allowed {
+                    return None;
+                }
+                let playing = s.GetPlaybackInfo().ok().and_then(|i| i.PlaybackStatus().ok())
+                    == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                let score = match (playing, sys_current == Some(id.as_str()), prev_id == Some(id.as_str())) {
+                    (true, true, _) => 4u8,
+                    (true, false, _) => 3,
+                    (false, true, _) => 2,
+                    (false, false, true) => 1,
+                    _ => 0,
+                };
+                Some((score, s.clone()))
+            })
+            .max_by_key(|(score, _)| *score)
+            .map(|(_, s)| s)
+    }
+
     fn read(&mut self, mgr: &GlobalSystemMediaTransportControlsSessionManager) -> MediaSnapshot {
         let all = Self::sessions(mgr);
-        // the program the user turned to, while it still has a session; else the one the system calls current
-        let picked = self.pick.as_ref().and_then(|want| all.iter().find(|s| id_of(s) == *want).cloned());
-        if picked.is_none() {
-            self.pick = None;
-        }
-        let Some(session) = picked.or_else(|| mgr.GetCurrentSession().ok()) else {
+        let session = if self.music_only {
+            let sys_cur = mgr.GetCurrentSession().ok().map(|s| id_of(&s));
+            self.pick_music_session(&all, sys_cur.as_deref())
+        } else {
+            // the program the user turned to, while it still has a session; else the one the system calls current
+            let picked = self.pick.as_ref().and_then(|want| all.iter().find(|s| id_of(s) == *want).cloned());
+            if picked.is_none() {
+                self.pick = None;
+            }
+            picked.or_else(|| mgr.GetCurrentSession().ok())
+        };
+        let Some(session) = session else {
             self.leave();
             self.art.clear();
             return MediaSnapshot { available: true, ..Default::default() };
@@ -551,6 +661,24 @@ mod tests {
         assert_eq!(Timeline { duration_ms: 0, position_ms: 0, at: now }.fraction_at(now, true), 0.0);
         // as a player writes a time
         assert_eq!([clock(0), clock(7_900), clock(205_000), clock(3_765_000)], ["0:00", "0:07", "3:25", "1:02:45"]);
+    }
+
+    #[test]
+    fn music_source_allows_music_players_and_rejects_regular_browser_videos() {
+        // Dedicated music apps always pass even without album metadata
+        assert!(is_music_source("Spotify.exe", ""));
+        assert!(is_music_source("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", ""));
+        assert!(is_music_source("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", ""));
+        assert!(is_music_source("Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod", ""));
+        assert!(is_music_source("YouTube Music.exe", ""));
+        // Browser tabs: YouTube Music / Spotify Web populate album; normal YouTube videos leave it empty
+        assert!(is_music_source("chrome.exe", "Random Access Memories"));
+        assert!(is_music_source("msedge.exe", "After Hours"));
+        assert!(!is_music_source("chrome.exe", ""));
+        assert!(!is_music_source("msedge.exe", "   "));
+        // Non-music video/chat apps are always rejected
+        assert!(!is_music_source("vlc.exe", "Some Album"));
+        assert!(!is_music_source("Discord.exe", "Voice"));
     }
 
     #[test]
