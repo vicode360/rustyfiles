@@ -163,8 +163,7 @@
       },
       "icon": "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/assets/icon.png",
       "screenshots": [
-        "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/docs/lyrics.png",
-        "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/docs/controls.png"
+        "https://raw.githubusercontent.com/vicode360/docklyrics/bdce30c4cb3f0a90f9c58620b577b5c83b5838ac/docs/store-preview.png"
       ],
       "summary": "Follow the current and next lines of a song inside the Dock’s left island",
       "description": "The left island grows to show the cover and two lines beside Search. DockLyrics reads Windows media sessions and sends the song title, artist and available duration to LRCLIB for synchronized lyrics. If no timed lyrics are available, it shows the title and artist. Requires a version of rustyfiles with DockLyrics support.",
