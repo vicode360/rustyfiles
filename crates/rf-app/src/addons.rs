@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const MANIFEST_URL: &str = "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/addons.json";
+pub const MANIFEST_URL: &str = "https://raw.githubusercontent.com/vicode360/rustyfiles/refs/heads/personal/docklyrics/addons.json";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Manifest {
