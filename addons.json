@@ -193,6 +193,30 @@
         "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/options.png",
         "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/send.png"
       ]
+    },
+    {
+      "id": "docklyrics",
+      "name": "DockLyrics",
+      "version": "0.3.1",
+      "license": "MIT",
+      "by": "community",
+      "author": "vicode360",
+      "source": "https://github.com/vicode360/docklyrics",
+      "files": {
+        "x64": {
+          "url": "https://github.com/vicode360/docklyrics/releases/download/v0.3.1/docklyrics-0.3.1-x64-ci.zip",
+          "sha256": "5b6d1297c2d2eb211d045cbc7688ff36d9b78b2c1669cc5f2f3fc49b640a26db",
+          "size": 6501201
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/assets/icon.png",
+      "screenshots": [
+        "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/docs/lyrics.png",
+        "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/docs/controls.png"
+      ],
+      "summary": "Follow the current and next lines of a song inside the Dock’s left island",
+      "description": "The left island grows to show the cover and two lines beside Search. DockLyrics reads Windows media sessions and sends the song title, artist and available duration to LRCLIB for synchronized lyrics. If no timed lyrics are available, it shows the title and artist. Requires a version of rustyfiles with DockLyrics support.",
+      "usage": "Click Open and play a song in Spotify, Apple Music or YouTube Music. Hover over the lines for playback controls. Right-click to adjust timing or turn off Show lyrics. Closing Settings keeps DockLyrics running. Choose Quit DockLyrics to exit."
     }
   ]
 }

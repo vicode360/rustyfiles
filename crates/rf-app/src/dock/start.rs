@@ -161,9 +161,40 @@ impl AppMenu {
     }
 }
 
-/// The Start panel's measures at the size chosen in Settings (100 % where there are no settings: a test).
+/// Keep whole tiles and the chosen height. If even the smallest grid would cross
+/// the next island, leave the ordinary pop-up at the user's chosen size.
+fn fit_columns(mut d: page::Dims, room: i32, scale: f32) -> page::Dims {
+    use rf_win::dock::layout::px;
+    if px(d.w, scale) <= room {
+        return d;
+    }
+    for cols in (page::dims(70).cols..d.cols).rev() {
+        let w = cols as f32 * CELL_W + 2.0 * PAD;
+        if px(w, scale) <= room {
+            d.cols = cols;
+            d.w = w;
+            break;
+        }
+    }
+    d
+}
+
+/// Keep Start attached to the left island when a narrower grid clears its neighbours.
 pub(super) fn dims(cx: &App) -> page::Dims {
-    cx.try_global::<Settings>().map_or(page::DIMS, |s| page::dims(s.dock_start_size))
+    use super::host::{self, Kind};
+    let d = cx.try_global::<Settings>().map_or(page::DIMS, |s| page::dims(s.dock_start_size));
+    if super::grow_host::config(PanelId::START, Kind::Left, cx).is_none() || host::vertical(cx) || host::start_in_middle(cx) {
+        return d;
+    }
+    let Some((scale, work)) = host::monitor_work(cx) else { return d };
+    let Some(left) = host::visible_glass_rect(Kind::Left, cx) else { return d };
+    let gap = rf_win::dock::layout::px(geo::GAP, scale);
+    let limit = [Kind::Middle, Kind::Right].into_iter()
+        .filter_map(|kind| host::visible_glass_rect(kind, cx))
+        .filter(|r| r.width() > 0 && r.height() > 0 && r.left >= left.right)
+        .map(|r| r.left - gap)
+        .fold(work.right, i32::min);
+    fit_columns(d, limit - left.left, scale)
 }
 
 pub struct StartView {
@@ -1804,6 +1835,12 @@ impl Render for StartView {
         // The island's glass is growing into this panel (the setting "Paneller adalardan büyüyerek açılsın"): the motion decides what is seen
         // (the glass's shape, the content's opacity, the field's place) and the panel's own 120 ms easing stays out of it.
         let grown = super::grow_host::view_frame(PanelId::START, cx);
+        // A running app can change the available width while Start is open.
+        // Use the final glass width, never the intermediate animation frames.
+        if let Some(layout) = grown.and_then(|g| g.layout) {
+            let width = rf_win::dock::layout::px(layout.head.width, scale);
+            self.dims = fit_columns(page::dims(cx.global::<Settings>().dock_start_size), width, scale);
+        }
         // (whether the plain fill is whole: while the glass grows, the engine's own report at this frame decides, not this view's watch,
         // which is up to 50 ms late and used to paint one opaque dark frame at the start of the motion, see `Run::wash`)
         let plain = grown.map_or_else(|| self.popup.as_ref().is_none_or(|g| g.fallback()), |g| g.plain);
@@ -2298,6 +2335,20 @@ mod tests {
     use super::{AppMenu, AppMenuItem, AUTO_START_EVERY, CELL_W, FieldAt, PAD, PANEL_H, PANEL_W, PowerAction, QUIET, acts, auto_start_due, pins_path, placeholder_for, power_icon, power_label, startpins};
     use crate::t;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn attached_start_keeps_whole_columns_and_the_selected_height() {
+        let d = super::page::DIMS;
+        assert_eq!(super::fit_columns(d, 642, 1.0), d);
+        let compact = super::fit_columns(d, 650 - 9 - 8, 1.0);
+        assert_eq!(compact.cols, 5);
+        assert_eq!(compact.w, 5.0 * CELL_W + 2.0 * PAD);
+        assert_eq!(compact.max_h, d.max_h);
+        assert_eq!(super::fit_columns(d, 544, 1.0), compact);
+        assert_eq!(super::fit_columns(d, 680, 1.25), compact);
+        assert_eq!(super::fit_columns(d, 679, 1.25).cols, 4);
+        assert_eq!(super::fit_columns(d, 400, 1.0), d);
+    }
 
     /// Typing in Start with no rustyfiles running starts one without a window for the files, at once the first time and then not
     /// more than once a minute (one that cannot start is not started again at every keystroke).

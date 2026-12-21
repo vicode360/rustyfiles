@@ -75,6 +75,7 @@ mod jump_source;
 mod lang_hint;
 mod left;
 pub(crate) mod look;
+mod lyrics;
 mod middle;
 mod notif_model;
 mod notif_state;

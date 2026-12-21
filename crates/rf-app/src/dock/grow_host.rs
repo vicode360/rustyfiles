@@ -914,6 +914,15 @@ pub fn field_in_row(cx: &App) -> bool {
     grow_ref(cx).is_some_and(|g| g.head.is_some())
 }
 
+/// Right edge of Start's field in the left island's own units. While arming,
+/// keep the original row intact until the panel takes over its glass.
+pub(super) fn start_field_right(mon: host::MonId, cx: &App) -> Option<f32> {
+    let g = grow_ref(cx).filter(|g| g.mon == mon)?;
+    let head = g.head?;
+    let u = if g.run.phase == Phase::Running { g.frame(backdrop::now_ms()).u } else { 0.0 };
+    Some((head.field[0] + head.field_width(u)) / head.field_k)
+}
+
 /// The height (logical px) of the bottom row the panel does not draw while its glass is grown (its line and its row: the island's row is
 /// the glass's bottom row then, the account, the gear and the power button are in the header); 0 for a panel that draws its own. The
 /// page layout counts it back in, so the content has the height it had.
