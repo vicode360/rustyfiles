@@ -429,6 +429,98 @@ enum SelfTest {
             }
         }
 
+        // 0e. coloured tag chips layout, overflow, colour lookup and contrast (issue 4539)
+        do {
+            let font = Metrics.textXs
+            let sampleTags: [TagChip.Item] = [
+                (name: "Alpha", color: TagStore.color(2)),
+                (name: "Bravo", color: TagStore.color(4)),
+                (name: "Charlie", color: TagStore.color(6)),
+            ]
+            let emptyLayout = TagChip.layoutSingleLine([], in: NSRect(x: 0, y: 0, width: 120, height: 24), font: font)
+            check(emptyLayout.chips.isEmpty && emptyLayout.overflowCount == 0 && emptyLayout.overflowRect == nil,
+                  "empty tag list lays out no chips (issue 4539)")
+
+            let wideLayout = TagChip.layoutSingleLine(sampleTags, in: NSRect(x: 0, y: 0, width: 400, height: 24), font: font)
+            check(wideLayout.chips.count == sampleTags.count && wideLayout.overflowCount == 0 && wideLayout.overflowRect == nil,
+                  "wide tag column shows every chip without overflow (issue 4539)")
+            let nonOverlapping = zip(wideLayout.chips, wideLayout.chips.dropFirst()).allSatisfy { $0.rect.maxX <= $1.rect.minX }
+            check(nonOverlapping && wideLayout.chips.allSatisfy { $0.rect.maxX <= 400 },
+                  "wide tag chips do not overlap or exceed column bounds (issue 4539)")
+
+            let firstPlusOne = TagChip.chipWidth(sampleTags[0].name, font: font) + TagChip.gap + TagChip.overflowWidth(2, font: font)
+            let midWidth = firstPlusOne + 1
+            let midLayout = TagChip.layoutSingleLine(sampleTags, in: NSRect(x: 0, y: 0, width: midWidth, height: 24), font: font)
+            check(midLayout.chips.count == 1 && midLayout.overflowCount == 2
+                    && midLayout.chips.count + midLayout.overflowCount == sampleTags.count
+                    && (midLayout.overflowRect.map { $0.minX >= midLayout.chips[0].rect.maxX && $0.maxX <= midWidth } ?? false),
+                  "narrower tag column collapses remaining tags into +N chip (issue 4539)")
+
+            let veryNarrowWidth = TagChip.overflowWidth(sampleTags.count, font: font)
+            let veryNarrow = TagChip.layoutSingleLine(sampleTags, in: NSRect(x: 0, y: 0, width: veryNarrowWidth, height: 24), font: font)
+            check(veryNarrow.chips.isEmpty && veryNarrow.overflowCount == sampleTags.count && veryNarrow.overflowRect != nil,
+                  "very narrow tag column falls back to +N chip (issue 4539)")
+
+            let wrapped = TagChip.layoutWrapped(sampleTags, width: TagChip.chipWidth(sampleTags[0].name, font: font) + 4, font: font)
+            check(wrapped.chips.count == sampleTags.count && wrapped.height > TagChip.height(font: font),
+                  "wrapped tag chips flow onto multiple lines (issue 4539)")
+
+            let allTags = TagStore.all
+            let colorsMatch = allTags.allSatisfy { tag in
+                let a = TagStore.color(of: tag.name)?.usingColorSpace(.sRGB)
+                let b = TagStore.color(tag.color)?.usingColorSpace(.sRGB)
+                return a == b
+            }
+            let unknownName = "__rf_selftest_unknown_tag__"
+            let resolvedItems = TagStore.items(for: allTags.map(\.name) + [unknownName])
+            check(TagStore.color(0) == nil && colorsMatch && resolvedItems.last?.color == nil,
+                  "TagStore colour lookup matches TagStore.all without locale assumptions (issue 4539)")
+
+            let d = UserDefaults.standard
+            let savedTheme = d.object(forKey: "theme")
+            let savedMaterial = d.object(forKey: "material")
+            let savedWash = d.object(forKey: "surfaceWash")
+            defer {
+                if let savedTheme { d.set(savedTheme, forKey: "theme") } else { d.removeObject(forKey: "theme") }
+                if let savedMaterial { d.set(savedMaterial, forKey: "material") } else { d.removeObject(forKey: "material") }
+                if let savedWash { d.set(savedWash, forKey: "surfaceWash") } else { d.removeObject(forKey: "surfaceWash") }
+                Palette.invalidate()
+            }
+            d.set(AppSettings.Material.solid.rawValue, forKey: "material")
+            d.set(50, forKey: "surfaceWash")
+            let labelColors = NSWorkspace.shared.fileLabelColors
+            let cases: [(name: String, theme: AppSettings.Theme, appearance: NSAppearance.Name, base: NSColor)] = [
+                ("light", .light, .aqua, Palette.hex(0xFFFFFF)),
+                ("dark", .dark, .darkAqua, Palette.hex(0x1E1E1E)),
+                ("black", .black, .darkAqua, Palette.hex(0x000000)),
+            ]
+            for c in cases {
+                d.set(c.theme.rawValue, forKey: "theme")
+                Palette.invalidate()
+                let host = NSView()
+                host.appearance = NSAppearance(named: c.appearance)
+                let p = Palette.of(host)
+                let contentBg = Palette.composite(p.contentBg, over: c.base)
+                let cardBg = Palette.composite(p.tileBg, over: contentBg)
+                var ok = true
+                for (i, raw) in labelColors.enumerated() {
+                    let chipColor: NSColor? = i == 0 ? nil : raw
+                    let st = TagChip.style(for: chipColor, palette: p)
+                    let onContent = Palette.composite(st.fill, over: contentBg)
+                    let onCard = Palette.composite(st.fill, over: cardBg)
+                    if Palette.contrastRatio(st.text, over: onContent) < 4.5
+                        || Palette.contrastRatio(st.text, over: onCard) < 4.5 {
+                        ok = false
+                    }
+                }
+                let ov = TagChip.overflowStyle(palette: p)
+                if Palette.contrastRatio(ov.text, over: Palette.composite(ov.fill, over: contentBg)) < 4.5 {
+                    ok = false
+                }
+                check(ok, "tag chip text meets WCAG AA (>= 4.5) for all Finder colours in \(c.name) theme (issue 4539)")
+            }
+        }
+
         // 1. copy a file and a folder: both arrive whole
         Transfer(.copy, [a.appendingPathComponent("big.bin"), a.appendingPathComponent("folder")], into: b).start(window: nil) { made in
             check(made.count == 2, "copy reports two new items")
