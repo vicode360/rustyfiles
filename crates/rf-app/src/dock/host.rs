@@ -1198,6 +1198,9 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     {
         d.middle = Some(middle);
     }
+    if let Some(left) = left_island_on(mon, cx) {
+        left.update(cx, |v, cx| v.visibility_changed(cx));
+    }
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(dock) = host.dock(mon) else { return };
     let visible = !dock.fullscreen && !dock.tucked;
@@ -2223,6 +2226,9 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
     // The one bar follows the dock. It goes as the dock tucks away and stands again as the dock comes up.
     super::band_backdrop::refresh(cx);
     // (the minimize targets follow the dock's away state at once, slide or no slide (issue 2759))
+    if let Some(left) = left_island_on(mon, cx) {
+        left.update(cx, |v, cx| v.visibility_changed(cx));
+    }
     let middle = host_mut(cx).and_then(|h| h.dock_mut(mon)).and_then(|d| d.middle.take());
     if let Some(middle) = middle {
         middle.update(cx, |v, cx| v.visibility_changed(cx));
@@ -3251,6 +3257,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                 // the main app's answer to a file search (see search_pipe)
                 if crate::search_pipe::is_reply(&line) {
                     cx.update(|cx| super::start::on_files_reply(&line, cx));
+                    continue;
+                }
+                if let Some(payload) = line.strip_prefix("docklyrics/1 ") {
+                    cx.update(|cx| super::lyrics::receive(payload, cx));
                     continue;
                 }
                 match control::parse_command(&line) {

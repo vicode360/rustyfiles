@@ -106,6 +106,18 @@ impl TagStore {
         self.tags_of(p).contains(&id)
     }
 
+    /// Whether at least one path in `paths` carries a tag.
+    pub fn any_tagged(&self, paths: &[PathBuf]) -> bool {
+        !self.items.is_empty() && paths.iter().any(|p| !self.tags_of(p).is_empty())
+    }
+
+    /// Removes every tag from each path in `paths`, leaving tagged items inside a folder untouched (issue 4904).
+    pub fn clear(&mut self, paths: &[PathBuf]) {
+        for p in paths {
+            self.items.remove(&key(p));
+        }
+    }
+
     /// Color (`0xRRGGBB`) of the first defined tag assigned to `p`, if any.
     pub fn first_color(&self, p: &Path) -> Option<u32> {
         if self.items.is_empty() {
@@ -552,5 +564,39 @@ mod tests {
         recovered.save(&file).unwrap();
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue 4904: removing all tags clears every tag from the selected items only, without touching other items or tagged
+    /// children inside a selected folder.
+    #[test]
+    fn clear_removes_every_tag_from_selected_paths_only() {
+        let p = |x: &str| PathBuf::from(x);
+        let mut s = TagStore::default();
+        let a = p(r"C:\Work\a.txt");
+        let b = p(r"C:\Work\b.txt");
+        let folder = p(r"C:\Work\Folder");
+        let inside = p(r"C:\Work\Folder\child.txt");
+        let other = p(r"C:\Work\keep.txt");
+
+        assert!(!s.any_tagged(&[]));
+        assert!(!s.any_tagged(&[a.clone(), b.clone()]));
+
+        s.toggle(&[a.clone()], 1);
+        s.toggle(&[a.clone()], 2);
+        s.toggle(&[folder.clone()], 3);
+        s.toggle(&[inside.clone()], 4);
+        s.toggle(&[other.clone()], 5);
+
+        // mixed selection (one tagged, one untagged) and different letter case still count as tagged
+        assert!(s.any_tagged(&[b.clone(), p(r"c:\work\A.TXT")]));
+        assert!(!s.any_tagged(&[b.clone()]));
+
+        s.clear(&[p(r"c:\work\A.TXT"), b.clone(), folder.clone()]);
+        assert!(!s.any_tagged(&[a.clone(), b.clone(), folder.clone()]));
+        assert!(s.tags_of(&a).is_empty());
+        assert!(s.tags_of(&folder).is_empty());
+        // a tagged child inside the cleared folder and an unselected sibling keep their tags
+        assert_eq!(s.tags_of(&inside), &[4]);
+        assert_eq!(s.tags_of(&other), &[5]);
     }
 }

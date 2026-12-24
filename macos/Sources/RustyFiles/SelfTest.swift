@@ -129,6 +129,58 @@ enum SelfTest {
         tileItem.prepareForReuse()
         check(!tileItem.tile.hovered && tileItem.tile.hoverPoint == nil, "a reused grid tile forgets the old item's hover")
 
+        // Extend alternating row stripes into empty space (issue 3600): off by default, continuous parity.
+        do {
+            let defaults = UserDefaults.standard
+            let savedExtend = defaults.object(forKey: "extendAlternatingRows")
+            defaults.removeObject(forKey: "extendAlternatingRows")
+            check(AppSettings.extendAlternatingRows == false,
+                  "extendAlternatingRows defaults to false (issue 3600)")
+            if let savedExtend { defaults.set(savedExtend, forKey: "extendAlternatingRows") } else { defaults.removeObject(forKey: "extendAlternatingRows") }
+
+            let rowH: CGFloat = 30
+            let zeroRects = FileTableView.extraStripeRects(existingCount: 0, startY: 0, rowHeight: rowH, maxY: 150, x: 6, width: 200)
+            check(zeroRects == [
+                NSRect(x: 6, y: 30, width: 200, height: 30),
+                NSRect(x: 6, y: 90, width: 200, height: 30),
+            ], "extraStripeRects keeps odd-row parity for 0 items (issue 3600)")
+
+            let oddRects = FileTableView.extraStripeRects(existingCount: 3, startY: 90, rowHeight: rowH, maxY: 210, x: 6, width: 200)
+            check(oddRects == [
+                NSRect(x: 6, y: 90, width: 200, height: 30),
+                NSRect(x: 6, y: 150, width: 200, height: 30),
+            ], "extraStripeRects starts immediately after an odd row count with zero gap (issue 3600)")
+
+            let evenRects = FileTableView.extraStripeRects(existingCount: 4, startY: 120, rowHeight: rowH, maxY: 240, x: 6, width: 200)
+            check(evenRects == [
+                NSRect(x: 6, y: 150, width: 200, height: 30),
+                NSRect(x: 6, y: 210, width: 200, height: 30),
+            ], "extraStripeRects skips one row after an even row count with no duplicate stripe (issue 3600)")
+
+            let emptyRange = FileTableView.extraStripeRects(existingCount: 3, startY: 120, rowHeight: rowH, maxY: 120, x: 6, width: 200)
+            check(emptyRange.isEmpty, "extraStripeRects returns empty when there is no room below the last row (issue 3600)")
+
+            let listRects = FileTableView.extraStripeRects(existingCount: 3, startY: 8 + 3 * 32, rowHeight: 28, step: 32, maxY: 200, x: 6, width: 240)
+            check(listRects == [
+                NSRect(x: 6, y: 104, width: 240, height: 28),
+                NSRect(x: 6, y: 168, width: 240, height: 28),
+            ], "extraStripeRects supports custom step/gap for List view alignment (issue 3600)")
+
+            let sampleRow = FileRowView(frame: NSRect(x: 0, y: 0, width: 400, height: Metrics.rowHeight))
+            sampleRow.geometry = ListGeometry(gutter: 24)
+            let detailsBox = sampleRow.box
+            let detailsStripes = FileTableView.extraStripeRects(existingCount: 1, startY: Metrics.rowHeight, rowHeight: Metrics.rowHeight, maxY: Metrics.rowHeight * 2, x: detailsBox.minX, width: detailsBox.width)
+            check(detailsStripes == [NSRect(x: 6, y: Metrics.rowHeight, width: 400 - 6 - (6 + 24), height: Metrics.rowHeight)],
+                  "extraStripeRects matches Details row box geometry and rowHeight (issue 3600)")
+
+            sampleRow.inColumn = true
+            sampleRow.frame = NSRect(x: 0, y: 0, width: 250, height: ColumnMetrics.rowH)
+            let columnBox = sampleRow.box
+            let columnStripes = FileTableView.extraStripeRects(existingCount: 1, startY: 4 + ColumnMetrics.rowH, rowHeight: ColumnMetrics.rowH, maxY: 4 + ColumnMetrics.rowH * 2, x: columnBox.minX, width: columnBox.width)
+            check(columnStripes == [NSRect(x: 4, y: 4 + ColumnMetrics.rowH, width: 241, height: ColumnMetrics.rowH)],
+                  "extraStripeRects matches Columns row box geometry and rowH (issue 3600)")
+        }
+
         // Folder previews in Tiles (issue 3249): the collage the tile gate asks for, and the
         // signals the gate itself reads (a package, a custom icon) where they live.
         do {
@@ -329,10 +381,12 @@ enum SelfTest {
             let savedMaterial = d.object(forKey: "material")
             let savedWash = d.object(forKey: "surfaceWash")
             let savedAccent = d.object(forKey: "accent")
+            let savedTheme = d.object(forKey: "theme")
             defer {
                 if let savedMaterial { d.set(savedMaterial, forKey: "material") } else { d.removeObject(forKey: "material") }
                 if let savedWash { d.set(savedWash, forKey: "surfaceWash") } else { d.removeObject(forKey: "surfaceWash") }
                 if let savedAccent { d.set(savedAccent, forKey: "accent") } else { d.removeObject(forKey: "accent") }
+                if let savedTheme { d.set(savedTheme, forKey: "theme") } else { d.removeObject(forKey: "theme") }
                 Palette.invalidate()
             }
             d.set(50, forKey: "surfaceWash")
@@ -383,7 +437,140 @@ enum SelfTest {
             darkLens.applyAppearance()
             check(lightLens.style == .regular, "light lens uses frosted regular glass")
             check(darkLens.style == .clear, "dark lens keeps clear glass")
+            check(lightLens.tintColor == nil && darkLens.tintColor == nil, "plain lens stays untinted")
             check(Palette.of(darkHost).dark, "darkAqua view resolves dark palette")
+
+            // 0e. single-row selection lens follows the accent colour and stays readable (issue 4830)
+            let selLightLens = LensView(cornerRadius: 15, tinted: true)
+            selLightLens.appearance = NSAppearance(named: .aqua)
+            let selDarkLens = LensView(cornerRadius: 15, tinted: true)
+            selDarkLens.appearance = NSAppearance(named: .darkAqua)
+            d.set("#0078D4", forKey: "accent")
+            Palette.invalidate()
+            selLightLens.applyAppearance()
+            selDarkLens.applyAppearance()
+            let blueTint = selLightLens.tintColor?.usingColorSpace(.sRGB)
+            let darkBlueTint = selDarkLens.tintColor?.usingColorSpace(.sRGB)
+            check(blueTint != nil, "tinted light lens carries the accent colour")
+            check(darkBlueTint != nil, "tinted dark lens carries the accent colour")
+            d.set("#E3008C", forKey: "accent")
+            Palette.invalidate()
+            selLightLens.applyAppearance()
+            selDarkLens.applyAppearance()
+            let pinkTint = selLightLens.tintColor?.usingColorSpace(.sRGB)
+            let darkPinkTint = selDarkLens.tintColor?.usingColorSpace(.sRGB)
+            check(pinkTint != nil && pinkTint != blueTint, "tinted light lens updates when the accent colour changes")
+            check(darkPinkTint != nil && darkPinkTint != darkBlueTint, "tinted dark lens updates when the accent colour changes")
+
+            for (themeName, host, baseBg) in [
+                ("light", lightHost, darkWallpaper),
+                ("dark", darkHost, Palette.hex(0x141414)),
+                ("black", darkHost, Palette.hex(0x000000)),
+            ] {
+                d.set(themeName, forKey: "theme")
+                for hex in AppSettings.swatches + [0x003E8F] {
+                    d.set(String(format: "#%06X", hex), forKey: "accent")
+                    Palette.invalidate()
+                    let p = Palette.of(host)
+                    let surfaceBase = themeName == "light" ? Palette.composite(p.windowBg, over: baseBg) : baseBg
+                    let contentSurface = Palette.composite(p.contentBg, over: surfaceBase)
+                    let rowSurface = Palette.composite(p.lensSelectionTint, over: contentSurface)
+                    check(Palette.contrastRatio(p.text, over: rowSurface) >= 4.5, String(format: "%@ tinted lens text contrast on #%06X", themeName, hex))
+                    check(Palette.contrastRatio(p.textSecondary, over: rowSurface) >= 4.5, String(format: "%@ tinted lens secondary text contrast on #%06X", themeName, hex))
+                }
+            }
+        }
+
+        // 0e. coloured tag chips layout, overflow, colour lookup and contrast (issue 4539)
+        do {
+            let font = Metrics.textXs
+            let sampleTags: [TagChip.Item] = [
+                (name: "Alpha", color: TagStore.color(2)),
+                (name: "Bravo", color: TagStore.color(4)),
+                (name: "Charlie", color: TagStore.color(6)),
+            ]
+            let emptyLayout = TagChip.layoutSingleLine([], in: NSRect(x: 0, y: 0, width: 120, height: 24), font: font)
+            check(emptyLayout.chips.isEmpty && emptyLayout.overflowCount == 0 && emptyLayout.overflowRect == nil,
+                  "empty tag list lays out no chips (issue 4539)")
+
+            let wideLayout = TagChip.layoutSingleLine(sampleTags, in: NSRect(x: 0, y: 0, width: 400, height: 24), font: font)
+            check(wideLayout.chips.count == sampleTags.count && wideLayout.overflowCount == 0 && wideLayout.overflowRect == nil,
+                  "wide tag column shows every chip without overflow (issue 4539)")
+            let nonOverlapping = zip(wideLayout.chips, wideLayout.chips.dropFirst()).allSatisfy { $0.rect.maxX <= $1.rect.minX }
+            check(nonOverlapping && wideLayout.chips.allSatisfy { $0.rect.maxX <= 400 },
+                  "wide tag chips do not overlap or exceed column bounds (issue 4539)")
+
+            let firstPlusOne = TagChip.chipWidth(sampleTags[0].name, font: font) + TagChip.gap + TagChip.overflowWidth(2, font: font)
+            let midWidth = firstPlusOne + 1
+            let midLayout = TagChip.layoutSingleLine(sampleTags, in: NSRect(x: 0, y: 0, width: midWidth, height: 24), font: font)
+            check(midLayout.chips.count == 1 && midLayout.overflowCount == 2
+                    && midLayout.chips.count + midLayout.overflowCount == sampleTags.count
+                    && (midLayout.overflowRect.map { $0.minX >= midLayout.chips[0].rect.maxX && $0.maxX <= midWidth } ?? false),
+                  "narrower tag column collapses remaining tags into +N chip (issue 4539)")
+
+            let veryNarrowWidth = TagChip.overflowWidth(sampleTags.count, font: font)
+            let veryNarrow = TagChip.layoutSingleLine(sampleTags, in: NSRect(x: 0, y: 0, width: veryNarrowWidth, height: 24), font: font)
+            check(veryNarrow.chips.isEmpty && veryNarrow.overflowCount == sampleTags.count && veryNarrow.overflowRect != nil,
+                  "very narrow tag column falls back to +N chip (issue 4539)")
+
+            let wrapped = TagChip.layoutWrapped(sampleTags, width: TagChip.chipWidth(sampleTags[0].name, font: font) + 4, font: font)
+            check(wrapped.chips.count == sampleTags.count && wrapped.height > TagChip.height(font: font),
+                  "wrapped tag chips flow onto multiple lines (issue 4539)")
+
+            let allTags = TagStore.all
+            let colorsMatch = allTags.allSatisfy { tag in
+                let a = TagStore.color(of: tag.name)?.usingColorSpace(.sRGB)
+                let b = TagStore.color(tag.color)?.usingColorSpace(.sRGB)
+                return a == b
+            }
+            let unknownName = "__rf_selftest_unknown_tag__"
+            let resolvedItems = TagStore.items(for: allTags.map(\.name) + [unknownName])
+            check(TagStore.color(0) == nil && colorsMatch && resolvedItems.last?.color == nil,
+                  "TagStore colour lookup matches TagStore.all without locale assumptions (issue 4539)")
+
+            let d = UserDefaults.standard
+            let savedTheme = d.object(forKey: "theme")
+            let savedMaterial = d.object(forKey: "material")
+            let savedWash = d.object(forKey: "surfaceWash")
+            defer {
+                if let savedTheme { d.set(savedTheme, forKey: "theme") } else { d.removeObject(forKey: "theme") }
+                if let savedMaterial { d.set(savedMaterial, forKey: "material") } else { d.removeObject(forKey: "material") }
+                if let savedWash { d.set(savedWash, forKey: "surfaceWash") } else { d.removeObject(forKey: "surfaceWash") }
+                Palette.invalidate()
+            }
+            d.set(AppSettings.Material.solid.rawValue, forKey: "material")
+            d.set(50, forKey: "surfaceWash")
+            let labelColors = NSWorkspace.shared.fileLabelColors
+            let cases: [(name: String, theme: AppSettings.Theme, appearance: NSAppearance.Name, base: NSColor)] = [
+                ("light", .light, .aqua, Palette.hex(0xFFFFFF)),
+                ("dark", .dark, .darkAqua, Palette.hex(0x1E1E1E)),
+                ("black", .black, .darkAqua, Palette.hex(0x000000)),
+            ]
+            for c in cases {
+                d.set(c.theme.rawValue, forKey: "theme")
+                Palette.invalidate()
+                let host = NSView()
+                host.appearance = NSAppearance(named: c.appearance)
+                let p = Palette.of(host)
+                let contentBg = Palette.composite(p.contentBg, over: c.base)
+                let cardBg = Palette.composite(p.tileBg, over: contentBg)
+                var ok = true
+                for (i, raw) in labelColors.enumerated() {
+                    let chipColor: NSColor? = i == 0 ? nil : raw
+                    let st = TagChip.style(for: chipColor, palette: p)
+                    let onContent = Palette.composite(st.fill, over: contentBg)
+                    let onCard = Palette.composite(st.fill, over: cardBg)
+                    if Palette.contrastRatio(st.text, over: onContent) < 4.5
+                        || Palette.contrastRatio(st.text, over: onCard) < 4.5 {
+                        ok = false
+                    }
+                }
+                let ov = TagChip.overflowStyle(palette: p)
+                if Palette.contrastRatio(ov.text, over: Palette.composite(ov.fill, over: contentBg)) < 4.5 {
+                    ok = false
+                }
+                check(ok, "tag chip text meets WCAG AA (>= 4.5) for all Finder colours in \(c.name) theme (issue 4539)")
+            }
         }
 
         // 1. copy a file and a folder: both arrive whole
@@ -469,7 +656,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { finish(root) } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { finish(root) } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -853,6 +1040,101 @@ enum SelfTest {
         } else {
             check(false, "a folder with its own icon shows it in the list (issue 2343)")
         }
+        done()
+    }
+
+    /// 20b. symbolic links carry a bottom-left badge without mutating cached base icons (issue 5449).
+    private static func symlinkBadge(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default
+        let dir = root.appendingPathComponent("symlink-badge")
+        let realFile = dir.appendingPathComponent("real.txt")
+        let realDir = dir.appendingPathComponent("real-dir")
+        let fileLink = dir.appendingPathComponent("file-link.txt")
+        let dirLink = dir.appendingPathComponent("dir-link")
+        let brokenLink = dir.appendingPathComponent("broken-link.txt")
+        try? fm.createDirectory(at: realDir, withIntermediateDirectories: true)
+        fm.createFile(atPath: realFile.path, contents: Data("x".utf8))
+        func ln(_ target: String, _ link: String) -> Bool {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/ln")
+            p.arguments = ["-s", target, link]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return false }
+            p.waitUntilExit()
+            return p.terminationStatus == 0
+        }
+        guard ln("real.txt", fileLink.path),
+              ln("real-dir", dirLink.path),
+              ln("/nonexistent-rf-5449-target", brokenLink.path),
+              let f = try? Folder.open(path: dir.path, column: .name, ascending: true, foldersFirst: true, showHidden: false)
+        else {
+            check(false, "symlink badge fixture creates symlinks and opens folder (issue 5449)")
+            return done()
+        }
+        func entry(_ name: String) -> FileItem? { f.rowOf(name: name).flatMap { f.item(row: $0) } }
+        guard let fi = entry("real.txt"), let di = entry("real-dir"),
+              let fl = entry("file-link.txt"), let dl = entry("dir-link"), let bl = entry("broken-link.txt")
+        else {
+            check(false, "symlink badge fixture lists all items (issue 5449)")
+            return done()
+        }
+        check(!fi.link && !di.link && fl.link && dl.link && bl.link,
+              "Folder reports link == true only for file, directory and broken symlinks (issue 5449)")
+        func render(_ image: NSImage, side: Int = 64) -> NSBitmapImageRep {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            image.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            return rep
+        }
+        func diffPixels(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, x: Range<Int>, y: Range<Int>) -> Int {
+            var count = 0
+            for py in y {
+                for px in x {
+                    guard let ca = a.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB),
+                          let cb = b.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { continue }
+                    if abs(ca.redComponent - cb.redComponent) > 0.02
+                        || abs(ca.greenComponent - cb.greenComponent) > 0.02
+                        || abs(ca.blueComponent - cb.blueComponent) > 0.02
+                        || abs(ca.alphaComponent - cb.alphaComponent) > 0.02 {
+                        count += 1
+                    }
+                }
+            }
+            return count
+        }
+        let display = ItemDisplay()
+        let fileIconBefore = display.icon(fi, path: realFile.path)
+        let dirIconBefore = display.icon(di, path: realDir.path)
+        let fileRepBefore = render(fileIconBefore)
+        let dirRepBefore = render(dirIconBefore)
+        let fileLinkRep = render(display.icon(fl, path: fileLink.path))
+        let dirLinkRep = render(display.icon(dl, path: dirLink.path))
+        let brokenLinkRep = render(display.icon(bl, path: brokenLink.path))
+        let fileIconAfter = display.icon(fi, path: realFile.path)
+        let dirIconAfter = display.icon(di, path: realDir.path)
+        let blX = 0..<32, blY = 32..<64
+        check(diffPixels(fileRepBefore, fileLinkRep, x: blX, y: blY) > 20,
+              "file symlink icon shows a distinct bottom-left badge (issue 5449)")
+        check(diffPixels(dirRepBefore, dirLinkRep, x: blX, y: blY) > 20,
+              "directory symlink icon shows a distinct bottom-left badge (issue 5449)")
+        check(diffPixels(fileRepBefore, brokenLinkRep, x: blX, y: blY) > 20,
+              "broken symlink icon shows a distinct bottom-left badge (issue 5449)")
+        check(fileIconBefore === fileIconAfter && dirIconBefore === dirIconAfter
+              && diffPixels(fileRepBefore, render(fileIconAfter), x: 0..<64, y: 0..<64) == 0
+              && diffPixels(dirRepBefore, render(dirIconAfter), x: 0..<64, y: 0..<64) == 0,
+              "badging symlinks does not mutate cached regular file or folder icons (issue 5449)")
+        let plainThumb = NSImage(size: NSSize(width: 96, height: 96), flipped: false) { r in
+            NSColor.systemBlue.setFill(); r.fill(); return true
+        }
+        let plainThumbRep = render(plainThumb, side: 96)
+        let badgedThumbRep = render(display.withLinkBadge(plainThumb), side: 96)
+        check(diffPixels(plainThumbRep, badgedThumbRep, x: 0..<48, y: 48..<96) > 50
+              && diffPixels(plainThumbRep, render(plainThumb, side: 96), x: 0..<96, y: 0..<96) == 0,
+              "withLinkBadge badges a thumbnail at bottom-left without mutating it (issue 5449)")
         done()
     }
 

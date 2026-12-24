@@ -215,7 +215,7 @@ pub fn layout(frames: [Frame; DIAGONALS], k: f32, scale_factor: f32) -> (u32, [P
 // ---------------------------------------------------------------- tracks
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Ease {
+pub(super) enum Ease {
     /// Fast at the start, slow at the end: a press.
     Out,
     /// Slow at both ends.
@@ -244,17 +244,17 @@ struct Seg {
 /// A value over time: it is `base` until the first stretch begins and follows the stretches one after the other. A new set of
 /// stretches always begins at the value the track has at that moment, so nothing ever jumps.
 #[derive(Clone, Debug, PartialEq)]
-struct Track {
+pub(super) struct Track {
     base: f32,
     segs: Vec<Seg>,
 }
 
 impl Track {
-    fn at_rest(v: f32) -> Track {
+    pub(super) fn at_rest(v: f32) -> Track {
         Track { base: v, segs: Vec::new() }
     }
 
-    fn value(&self, now: u64) -> f32 {
+    pub(super) fn value(&self, now: u64) -> f32 {
         let mut v = self.base;
         for s in &self.segs {
             if now < s.start {
@@ -271,13 +271,13 @@ impl Track {
     }
 
     /// Still moving, or about to: a stretch has not ended yet.
-    fn busy(&self, now: u64) -> bool {
+    pub(super) fn busy(&self, now: u64) -> bool {
         self.segs.last().is_some_and(|s| now < s.start + u64::from(s.dur))
     }
 
     /// Continue from the value at `now` along `steps` (`(delay from now, ms, to, ease)`, one after the other). No stretches at all, or
     /// a total of 0 ms, and the track is at its last value at once.
-    fn go(&mut self, now: u64, steps: &[(u32, u32, f32, Ease)]) {
+    pub(super) fn go(&mut self, now: u64, steps: &[(u32, u32, f32, Ease)]) {
         let mut from = self.value(now);
         let mut at = now;
         let mut segs = Vec::with_capacity(steps.len());

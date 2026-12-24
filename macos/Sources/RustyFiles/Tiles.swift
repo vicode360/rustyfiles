@@ -325,7 +325,8 @@ final class TileView: HoverView, NSViewToolTipOwner {
         let boxX = (bounds.width - box) / 2
         picture.frame = NSRect(x: boxX + 2, y: 4 + 2, width: TileMetrics.visual, height: TileMetrics.visual)
         let b = max(16, min(28, TileMetrics.visual / 4))
-        badge.frame = NSRect(x: picture.frame.minX + 4, y: picture.frame.maxY - b - 4, width: b, height: b)
+        // keep bottom-left free for the symlink arrow badge (issue 5449)
+        badge.frame = NSRect(x: picture.frame.maxX - b - 4, y: picture.frame.maxY - b - 4, width: b, height: b)
         let under: CGFloat = TileMetrics.compact ? 1 : 4
         let lw = bounds.width - 8
         if showsFullName && style == .tiles {
@@ -401,6 +402,50 @@ final class TileItem: NSCollectionViewItem {
 @MainActor
 final class TileCollectionView: NSCollectionView, NSServicesMenuRequestor {
     weak var list: FileListController?
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        // Extend alternating row stripes below the last item line in List view (issue 3600).
+        guard AppSettings.alternatingRows && AppSettings.extendAlternatingRows,
+              let list, list.viewMode == .list, list.displayedFolder != nil,
+              let layout = collectionViewLayout else { return }
+        let rowH = ViewMode.list.cellSize.height
+        let pitch = rowH + TileMetrics.gap
+        let sections = numberOfSections
+        var existingCount = 0
+        var startY = TileMetrics.padY
+        if list.listByColumns {
+            let count = sections > 0 ? numberOfItems(inSection: 0) : 0
+            if count > 0, let first = layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame {
+                // Only inspect items still positioned in column 0 during live resize (issue 3600).
+                var maxMinY = first.minY
+                for i in 1..<min(count, max(list.listRowsPerColumn, 1)) {
+                    if let f = layout.layoutAttributesForItem(at: IndexPath(item: i, section: 0))?.frame,
+                       abs(f.minX - first.minX) < 1 {
+                        maxMinY = max(maxMinY, f.minY)
+                    }
+                }
+                existingCount = Int(((maxMinY - first.minY) / pitch).rounded()) + 1
+                startY = first.minY + CGFloat(existingCount) * pitch
+            }
+        } else if let lastSection = (0..<sections).reversed().first(where: { numberOfItems(inSection: $0) > 0 }) {
+            let count = numberOfItems(inSection: lastSection)
+            if let first = layout.layoutAttributesForItem(at: IndexPath(item: 0, section: lastSection))?.frame,
+               let last = layout.layoutAttributesForItem(at: IndexPath(item: count - 1, section: lastSection))?.frame {
+                existingCount = Int((abs(last.minY - first.minY) / pitch).rounded()) + 1
+                startY = first.minY + CGFloat(existingCount) * pitch
+            }
+        }
+        let visible = enclosingScrollView?.contentView.bounds ?? bounds
+        let x = TileMetrics.padX
+        let width = max(max(bounds.maxX, visible.maxX) - 2 * TileMetrics.padX, 0)
+        let maxY = max(dirtyRect.maxY, visible.maxY)
+        let p = Palette.of(self)
+        for r in FileTableView.extraStripeRects(existingCount: existingCount, startY: startY, rowHeight: rowH, step: pitch, maxY: maxY, x: x, width: width)
+            where r.intersects(dirtyRect) {
+            Draw.roundedRect(r.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.radius, fill: p.stripe)
+        }
+    }
 
     override func magnify(with event: NSEvent) { list?.pinched(event) }
     override func otherMouseUp(with event: NSEvent) {

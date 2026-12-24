@@ -531,10 +531,20 @@ final class TextCellView: HoverView {
     /// A 14 px icon before the text (the Status column's cloud or check), in the accent
     /// colour or a quiet one.
     var icon: (name: String, accent: Bool)? { didSet { needsDisplay = true } }
+    /// Coloured tag chips for the Tags column (issue 4539).
+    var tags: [TagChip.Item] = [] { didSet { needsDisplay = true } }
+
+    override func accessibilityValue() -> Any? {
+        tags.isEmpty ? super.accessibilityValue() : tags.map(\.name).joined(separator: ", ")
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let p = Palette.of(self)
         var r = NSRect(x: leadPad, y: topInset, width: max(bounds.width - leadPad - trailPad, 0), height: bounds.height - topInset)
+        if !tags.isEmpty {
+            TagChip.drawSingleLine(tags, in: r, font: Metrics.textXs, palette: p)
+            return
+        }
         if let icon {
             Draw.icon(icon.name, in: NSRect(x: r.minX, y: r.minY, width: 14, height: r.height), size: 14, color: icon.accent ? p.accent : p.textTertiary)
             r.origin.x += 20
@@ -579,6 +589,54 @@ final class TextCellView: HoverView {
 @MainActor
 final class FileTableView: NSTableView, NSServicesMenuRequestor {
     weak var list: FileListController?
+
+    /// Computes alternating stripe rects (odd 0-based row indices) below `existingCount` rows
+    /// down to `maxY`, keeping parity continuous with the rows above (issue 3600).
+    nonisolated static func extraStripeRects(
+        existingCount: Int,
+        startY: CGFloat,
+        rowHeight: CGFloat,
+        step: CGFloat? = nil,
+        maxY: CGFloat,
+        x: CGFloat,
+        width: CGFloat
+    ) -> [NSRect] {
+        let stride = step ?? rowHeight
+        guard rowHeight > 0, stride > 0, width > 0, maxY > startY else { return [] }
+        let startCount = max(existingCount, 0)
+        // Row indices are 0-based and odd rows (1, 3, 5, ...) are shaded.
+        var offset = startCount % 2 == 1 ? 0 : 1
+        var rects: [NSRect] = []
+        while true {
+            let y = startY + CGFloat(offset) * stride
+            guard y < maxY else { break }
+            rects.append(NSRect(x: x, y: y, width: width, height: rowHeight))
+            offset += 2
+        }
+        return rects
+    }
+
+    /// Trailing alternating stripe rects matching `FileRowView.box` insets (issue 3600).
+    func trailingStripeRects(maxY: CGFloat) -> [NSRect] {
+        guard AppSettings.alternatingRows && AppSettings.extendAlternatingRows,
+              let list, list.displayedFolder != nil else { return [] }
+        let inColumn = list.viewMode == .columns
+        let count = numberOfRows
+        let rowH = inColumn ? ColumnMetrics.rowH : Metrics.rowHeight
+        let startY = count > 0 ? rect(ofRow: count - 1).maxY : 0
+        let x: CGFloat = inColumn ? 4 : 6
+        let width = inColumn ? bounds.width - 9 : bounds.width - 6 - (6 + list.geometry.gutter)
+        return Self.extraStripeRects(existingCount: count, startY: startY, rowHeight: rowH, maxY: maxY, x: x, width: width)
+    }
+
+    override func drawBackground(inClipRect clipRect: NSRect) {
+        super.drawBackground(inClipRect: clipRect)
+        let p = Palette.of(self)
+        let maxY = max(clipRect.maxY, bounds.maxY, enclosingScrollView?.contentView.bounds.maxY ?? 0)
+        for r in trailingStripeRects(maxY: maxY) where r.intersects(clipRect) {
+            Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: p.stripe)
+        }
+    }
 
     override func magnify(with event: NSEvent) { list?.pinched(event) }
     override func otherMouseUp(with event: NSEvent) {

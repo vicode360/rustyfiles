@@ -906,6 +906,16 @@ impl FolderView {
         }
         if mp.tags && !in_archive {
             v.push(Item::sub(t!("Etiketler"), icon(L::Tag), tag_items(me, items, cx)));
+            // outside a tag's view, where "Remove tag" already takes that one tag off (issue 4904)
+            if !matches!(self.location(), rf_core::history::Location::Tag(_))
+                && cx.global::<crate::tags::Tags>().0.any_tagged(items)
+            {
+                let paths = items.to_vec();
+                v.push(Item::action(t!("Tüm etiketleri kaldır"), icon(L::Tag), act(me, move |_, _, cx| {
+                    crate::tags::update(cx, |t| t.clear(&paths));
+                    cx.notify();
+                })));
+            }
         }
         if mp.select {
             v.push(Item::sub(t!("Seç"), icon(L::SquareCheck), select_items(me, true, self.is_compared(), cx)));

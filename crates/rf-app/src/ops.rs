@@ -158,6 +158,7 @@ const MENU_COPY_NAME: u32 = 26;
 const MENU_COPY_STEM: u32 = 27;
 const MENU_REMOVE_TAG: u32 = 28;
 const MENU_REFRESH: u32 = 29;
+const MENU_CLEAR_TAGS: u32 = 30;
 /// The rows of the classic menu's second menu for Ferry: a device nearby each, then the settings.
 const MENU_FERRY_BASE: u32 = 10_000;
 
@@ -173,7 +174,7 @@ pub(crate) fn classic_extra_shown(id: u32, background: bool, mp: &crate::setting
         MENU_COPY_NAME | MENU_COPY_STEM => mp.copy_name && (background || mp.copy_path),
         MENU_TERMINAL | MENU_TERMINAL_ADMIN => mp.terminal,
         MENU_EXTRACT_HERE | MENU_EXTRACT_SMART | MENU_EXTRACT_TO | MENU_EXTRACT_PICK | MENU_ZIP | MENU_7Z => mp.compress,
-        MENU_TAGS | MENU_REMOVE_TAG => mp.tags,
+        MENU_TAGS | MENU_REMOVE_TAG | MENU_CLEAR_TAGS => mp.tags,
         MENU_SHELF => mp.shelf,
         MENU_REFRESH => mp.refresh,
         _ => true,
@@ -1813,6 +1814,8 @@ impl FolderView {
             v.push(item(MENU_TAGS, t!("Etiketle…")));
             if tag_view_id.is_some() {
                 v.push(item(MENU_REMOVE_TAG, t!("Etiketi kaldır")));
+            } else if cx.global::<crate::tags::Tags>().0.any_tagged(&items) {
+                v.push(item(MENU_CLEAR_TAGS, t!("Tüm etiketleri kaldır")));
             }
             v.push(item(MENU_SHELF, t!("Rafa ekle\tCtrl+Shift+S")));
             // as in our own menu, where it is a submenu (issue 1074: "Send with Ferry" was missing with "Always the classic
@@ -1973,6 +1976,10 @@ impl FolderView {
                             t.toggle(&on, id);
                         });
                     }
+                }
+                MenuOutcome::Custom(MENU_CLEAR_TAGS) => {
+                    crate::tags::update(cx, |t| t.clear(&tag_items));
+                    cx.notify();
                 }
                 MenuOutcome::Custom(MENU_FERRY) => v.ferry_menu(tag_items.clone(), cx),
                 MenuOutcome::Custom(MENU_SHELF) => cx.emit(crate::folder_view::FolderEvent::AddToShelf(tag_items.clone())),
@@ -2622,7 +2629,7 @@ mod tests {
         assert!(!super::drop_makes_links(false, false, true, COPY), "a copy-only source (an archive) is copied");
     }
     use super::{
-        MENU_7Z, MENU_BULK_RENAME, MENU_COPY_NAME, MENU_COPY_PATH, MENU_COPY_STEM, MENU_EXTRACT_HERE, MENU_EXTRACT_PICK, MENU_EXTRACT_SMART, MENU_EXTRACT_TO,
+        MENU_7Z, MENU_BULK_RENAME, MENU_CLEAR_TAGS, MENU_COPY_NAME, MENU_COPY_PATH, MENU_COPY_STEM, MENU_EXTRACT_HERE, MENU_EXTRACT_PICK, MENU_EXTRACT_SMART, MENU_EXTRACT_TO,
         MENU_NEW_FOLDER, MENU_NEW_TAB, MENU_NEW_TEXT, MENU_OPEN_LOCATION, MENU_OTHER_COPY, MENU_OTHER_MOVE, MENU_OTHER_OPEN, MENU_PASTE,
         MENU_PIN, MENU_REFRESH, MENU_SHELF, MENU_TAGS, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_ZIP, classic_extra_shown, classic_outcome_opens_rename,
     };
@@ -2710,6 +2717,9 @@ mod tests {
         // the background's Refresh row (issue 3696) goes with our menu's Refresh switch
         assert!(classic_extra_shown(MENU_REFRESH, true, &on));
         assert!(!classic_extra_shown(MENU_REFRESH, true, &MenuPrefs { refresh: false, ..MenuPrefs::default() }));
+        // "Remove all tags" (issue 4904) follows the Tags switch just like Tag…
+        assert!(classic_extra_shown(MENU_CLEAR_TAGS, false, &on));
+        assert!(!classic_extra_shown(MENU_CLEAR_TAGS, false, &MenuPrefs { tags: false, ..MenuPrefs::default() }));
         // switches the classic menu has no row for change nothing
         assert!(one(|m| m.open_in_new_window = false).is_empty());
         assert!(one(|m| m.create_shortcut = false).is_empty());

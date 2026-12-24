@@ -6851,6 +6851,13 @@ impl Workspace {
         }
         if !root && cx.global::<crate::settings::Settings>().menu.tags && !cx.global::<crate::tags::Tags>().0.defs.is_empty() {
             items.push(Item::sub(t!("Etiketler"), MenuIcon::Lucide(L::Tag), crate::tags::menu_items(std::slice::from_ref(&path), cx)));
+            // one-click clear for a tagged sidebar folder, matching the folder list's right-click menu (issue 4904)
+            if cx.global::<crate::tags::Tags>().0.any_tagged(std::slice::from_ref(&path)) {
+                let p = path.clone();
+                items.push(Item::action(t!("Tüm etiketleri kaldır"), MenuIcon::Lucide(L::Tag), move |_, cx| {
+                    crate::tags::update(cx, |t| t.clear(std::slice::from_ref(&p)));
+                }));
+            }
         }
         items.extend([
             Item::action(t!("Yolu kopyala"), MenuIcon::Lucide(L::ClipboardCopy), with(|_, p, _, cx| {

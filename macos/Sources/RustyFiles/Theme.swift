@@ -175,6 +175,10 @@ extension Palette {
     /// A hovered row while rows alternate: a step darker than the stripe, as `hover` is over a
     /// plain row; the plain hover was the stripe's own shade (theme.rs `Palette::stripe_hover`).
     var stripeHover: NSColor { hover.withAlphaComponent(hover.alphaComponent + stripe.alphaComponent) }
+
+    /// Accent tint for the single-row Liquid Glass selection lens, so the row stands out and
+    /// follows Settings › Appearance › Accent colour in every theme (issue 4830).
+    var lensSelectionTint: NSColor { accent.withAlphaComponent(dark ? 0.24 : 0.18) }
 }
 
 /// The app's icons. Appearance › Icons picks the set: "macos" draws Apple's SF Symbols, as
@@ -478,7 +482,10 @@ enum Icons {
 /// into dark clear-glass refraction.
 @MainActor
 final class LensView: NSGlassEffectView {
-    init(cornerRadius: CGFloat) {
+    private let tinted: Bool
+
+    init(cornerRadius: CGFloat, tinted: Bool = false) {
+        self.tinted = tinted
         super.init(frame: .zero)
         self.cornerRadius = cornerRadius
         // live lensing under the pointer and on press (macOS 27); use KVC selector check so macOS 26 SDK builds cleanly
@@ -508,7 +515,10 @@ final class LensView: NSGlassEffectView {
 
     func applyAppearance() {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        style = dark ? .clear : .regular
+        let nextStyle: NSGlassEffectView.Style = dark ? .clear : .regular
+        if style != nextStyle { style = nextStyle }
+        let nextTint = tinted ? Palette.of(self).lensSelectionTint : nil
+        if tintColor != nextTint { tintColor = nextTint }
     }
 
     /// Moves to `frame`, sliding there when it was already showing (the lens travels from the

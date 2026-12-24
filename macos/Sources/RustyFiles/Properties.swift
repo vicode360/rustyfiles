@@ -17,6 +17,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class PropertiesWindow: NSWindowController, NSWindowDelegate {
     private static var open: [PropertiesWindow] = []
+    private var tagChipsView: TagChipsView?
+    private var tagObserver: NSObjectProtocol?
 
     /// One window per item, or per set of items: asked again for what a window already shows,
     /// that window comes to the front instead of a second one opening over it (issue 337).
@@ -136,6 +138,10 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
             window.setFrameTopLeftPoint(NSPoint(x: last.frame.minX + 24, y: last.frame.maxY - 24))
         }
         build()
+        tagObserver = NotificationCenter.default.addObserver(forName: .rfSettingsChanged, object: nil, queue: .main) { [weak self] note in
+            guard AppSettings.changedKey(note) == "tagList" else { return }
+            MainActor.assumeIsolated { self?.refreshTagChips() }
+        }
     }
 
     @available(*, unavailable)
@@ -163,12 +169,31 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         work += 1
+        if let tagObserver { NotificationCenter.default.removeObserver(tagObserver); self.tagObserver = nil }
         Self.open.removeAll { $0 === self }
+    }
+
+    private func refreshTagChips() {
+        guard let chips = tagChipsView, urls.count == 1 else { return }
+        let u = urls[0]
+        DispatchQueue.global(qos: .utility).async { [weak self, weak chips] in
+            let names = (try? u.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard self != nil, let chips else { return }
+                    chips.tags = TagStore.items(for: names)
+                }
+            }
+        }
     }
 
     @objc private func tabChanged() {
         page = pages[tabs.selectedSegment]
         build()
+        tagObserver = NotificationCenter.default.addObserver(forName: .rfSettingsChanged, object: nil, queue: .main) { [weak self] note in
+            guard AppSettings.changedKey(note) == "tagList" else { return }
+            MainActor.assumeIsolated { self?.refreshTagChips() }
+        }
     }
 
     private func build() {
@@ -219,6 +244,8 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
             ])
             if let f = v as? NSTextField, f.cell?.wraps == true {
                 f.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -12).isActive = true
+            } else if v is TagChipsView {
+                v.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -12).isActive = true
             }
             last = v
         }
@@ -379,7 +406,14 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
         add(attrs)
 
         if let tags = v?.tagNames, !tags.isEmpty {
-            card([(String(localized: "Tags"), value(tags.joined(separator: ", ")))])
+            // show coloured wrapping chips matching the list and preview pane (issue 4539)
+            let chips = TagChipsView()
+            chips.font = Metrics.textXs
+            chips.tags = TagStore.items(for: tags)
+            tagChipsView = chips
+            card([(String(localized: "Tags"), chips)])
+        } else {
+            tagChipsView = nil
         }
 
         // a downloaded file: where it came from, and Unblock (Gatekeeper's quarantine)

@@ -319,6 +319,30 @@
       "summary": "Cursor packs for Windows in one click, with their authors and sources",
       "description": "A gallery of cursor packs, each with its author, licence and source. Hover a pack to try its arrow before you install it. Applies a pack without administrator rights, imports your own from a zip or a folder, puts your earlier cursors back, and can follow Windows' light and dark theme. Packs are downloaded from their authors' GitHub releases and checked by SHA-256. The program is unsigned.",
       "usage": "Install it, then Open it. Removing it restores your earlier cursors automatically (or use Restore at any time)."
+    },
+    {
+      "id": "docklyrics",
+      "name": "DockLyrics",
+      "version": "0.3.1",
+      "license": "MIT",
+      "by": "community",
+      "author": "vicode360",
+      "source": "https://github.com/vicode360/docklyrics",
+      "files": {
+        "x64": {
+          "url": "https://github.com/vicode360/docklyrics/releases/download/v0.3.1/docklyrics-0.3.1-x64-ci.zip",
+          "sha256": "5b6d1297c2d2eb211d045cbc7688ff36d9b78b2c1669cc5f2f3fc49b640a26db",
+          "size": 6501201
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/assets/icon.png",
+      "screenshots": [
+        "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/docs/lyrics.png",
+        "https://raw.githubusercontent.com/vicode360/docklyrics/v0.3.1/docs/controls.png"
+      ],
+      "summary": "Follow the current and next lines of a song inside the Dock’s left island",
+      "description": "The left island grows to show the cover and two lines beside Search. DockLyrics reads Windows media sessions and sends the song title, artist and available duration to LRCLIB for synchronized lyrics. If no timed lyrics are available, it shows the title and artist. Requires a version of rustyfiles with DockLyrics support.",
+      "usage": "Click Open and play a song in Spotify, Apple Music or YouTube Music. Hover over the lines for playback controls. Right-click to adjust timing or turn off Show lyrics. Closing Settings keeps DockLyrics running. Choose Quit DockLyrics to exit."
     }
   ]
 }

@@ -23,8 +23,13 @@ final class PreviewPane: FlippedView {
     private let emptyIcon = NSImageView()
     private let scroll = NSScrollView()
     private let content = FlippedView()
+    private enum PropertyValue {
+        case text(String)
+        case tags([String])
+    }
+
     private var shown: URL?
-    private var properties: [(String, String)] = []
+    private var properties: [(String, PropertyValue)] = []
     private var generation = 0
     /// The file whose playback last stopped part way, and where (seconds): back on it, the
     /// player is put at that place, so Play goes on from there (issue 326). One for the app,
@@ -67,9 +72,13 @@ final class PreviewPane: FlippedView {
         nameLabel.textColor = p.text
         empty.textColor = p.textSecondary
         for pair in rows.subviews.chunked(2) {
-            guard pair.count == 2, let key = pair[0] as? NSTextField, let value = pair[1] as? NSTextField else { continue }
+            guard pair.count == 2, let key = pair[0] as? NSTextField else { continue }
             key.textColor = p.textSecondary
-            value.textColor = p.text
+            if let value = pair[1] as? NSTextField {
+                value.textColor = p.text
+            } else {
+                pair[1].needsDisplay = true
+            }
         }
         needsLayout = true
         needsDisplay = true
@@ -145,13 +154,22 @@ final class PreviewPane: FlippedView {
     private func layoutRows(width: CGFloat) -> CGFloat {
         var y: CGFloat = 0
         for pair in rows.subviews.chunked(2) {
-            guard pair.count == 2, let key = pair[0] as? NSTextField, let value = pair[1] as? NSTextField else { continue }
+            guard pair.count == 2, let key = pair[0] as? NSTextField else { continue }
             let vw = width - 92 - 8
-            value.preferredMaxLayoutWidth = vw
-            let h = max(value.sizeThatFits(NSSize(width: vw, height: 400)).height, 16)
-            key.frame = NSRect(x: 0, y: y, width: 92, height: 16)
-            value.frame = NSRect(x: 100, y: y, width: vw, height: h)
-            y += h + 6
+            if let value = pair[1] as? NSTextField {
+                value.preferredMaxLayoutWidth = vw
+                let h = max(value.sizeThatFits(NSSize(width: vw, height: 400)).height, 16)
+                key.frame = NSRect(x: 0, y: y, width: 92, height: 16)
+                value.frame = NSRect(x: 100, y: y, width: vw, height: h)
+                y += h + 6
+            } else if let chips = pair[1] as? TagChipsView {
+                // align key label with the first row of tag chips (issue 4539)
+                let h = max(TagChip.layoutWrapped(chips.tags, width: vw, font: chips.font).height, 16)
+                let chipH = TagChip.height(font: chips.font)
+                key.frame = NSRect(x: 0, y: y + (chipH - 16) / 2, width: 92, height: 16)
+                chips.frame = NSRect(x: 100, y: y, width: vw, height: h)
+                y += h + 6
+            }
         }
         return max(y - 6, 0)
     }
@@ -251,7 +269,15 @@ final class PreviewPane: FlippedView {
         show(u)
     }
 
-    private func setProperties(_ list: [(String, String)]) {
+    /// Re-resolves tag chip colours after Tags are edited in Settings (issue 4539).
+    func refreshTags() {
+        for pair in rows.subviews.chunked(2) {
+            guard pair.count == 2, let chips = pair[1] as? TagChipsView else { continue }
+            chips.tags = TagStore.items(for: chips.tags.map(\.name))
+        }
+    }
+
+    private func setProperties(_ list: [(String, PropertyValue)]) {
         properties = list
         rows.subviews.forEach { $0.removeFromSuperview() }
         let p = Palette.of(self)
@@ -260,12 +286,20 @@ final class PreviewPane: FlippedView {
             key.font = Metrics.textXs
             key.textColor = p.textSecondary
             key.lineBreakMode = .byTruncatingTail
-            let value = NSTextField(wrappingLabelWithString: v)
-            value.font = Metrics.textXs
-            value.textColor = p.text
-            value.isSelectable = true
             rows.addSubview(key)
-            rows.addSubview(value)
+            switch v {
+            case .text(let text):
+                let value = NSTextField(wrappingLabelWithString: text)
+                value.font = Metrics.textXs
+                value.textColor = p.text
+                value.isSelectable = true
+                rows.addSubview(value)
+            case .tags(let names):
+                let chips = TagChipsView()
+                chips.font = Metrics.textXs
+                chips.tags = TagStore.items(for: names)
+                rows.addSubview(chips)
+            }
         }
         needsLayout = true
     }
@@ -303,48 +337,48 @@ final class PreviewPane: FlippedView {
         return lines.joined(separator: "\n")
     }
 
-    private static func quickProperties(_ url: URL, folder: Bool) -> [(String, String)] {
+    private static func quickProperties(_ url: URL, folder: Bool) -> [(String, PropertyValue)] {
         let v = quickPropertiesRaw(url)
-        var out: [(String, String)] = []
-        out.append((String(localized: "Type"), v?.localizedTypeDescription ?? (folder ? String(localized: "Folder") : "")))
-        if !folder, let s = v?.fileSize { out.append((String(localized: "Size"), formatSize(bytes: UInt64(s)))) }
-        if let m = when(v?.contentModificationDate) { out.append((String(localized: "Modified"), m)) }
-        if let c = when(v?.creationDate) { out.append((String(localized: "Created"), c)) }
-        if let a = when(v?.contentAccessDate) { out.append((String(localized: "Accessed"), a)) }
+        var out: [(String, PropertyValue)] = []
+        out.append((String(localized: "Type"), .text(v?.localizedTypeDescription ?? (folder ? String(localized: "Folder") : ""))))
+        if !folder, let s = v?.fileSize { out.append((String(localized: "Size"), .text(formatSize(bytes: UInt64(s))))) }
+        if let m = when(v?.contentModificationDate) { out.append((String(localized: "Modified"), .text(m))) }
+        if let c = when(v?.creationDate) { out.append((String(localized: "Created"), .text(c))) }
+        if let a = when(v?.contentAccessDate) { out.append((String(localized: "Accessed"), .text(a))) }
         // zero-width spaces after each "/" let long paths wrap at folder boundaries
-        out.append((String(localized: "Location"), url.deletingLastPathComponent().path.replacingOccurrences(of: "/", with: "/\u{200B}")))
+        out.append((String(localized: "Location"), .text(url.deletingLastPathComponent().path.replacingOccurrences(of: "/", with: "/\u{200B}"))))
         var attrs: [String] = []
         if v?.isHidden == true { attrs.append(String(localized: "Hidden")) }
         if v?.isWritable == false { attrs.append(String(localized: "Read only")) }
-        if !attrs.isEmpty { out.append((String(localized: "Attributes"), attrs.joined(separator: ", "))) }
+        if !attrs.isEmpty { out.append((String(localized: "Attributes"), .text(attrs.joined(separator: ", ")))) }
         return out
     }
 
     /// Read off the main thread: a folder's contents and size; a picture's dimensions; a
     /// recording's length; Finder tags.
-    nonisolated private static func slowProperties(_ url: URL, folder: Bool) -> [(String, String)] {
-        var out: [(String, String)] = []
+    nonisolated private static func slowProperties(_ url: URL, folder: Bool) -> [(String, PropertyValue)] {
+        var out: [(String, PropertyValue)] = []
         if folder {
             let n = (try? FileManager.default.contentsOfDirectory(atPath: url.path).count) ?? 0
-            out.append((String(localized: "Contains"), n == 1 ? String(localized: "1 item") : String(localized: "\(n) items")))
+            out.append((String(localized: "Contains"), .text(n == 1 ? String(localized: "1 item") : String(localized: "\(n) items"))))
             // a folder at the root of a disk (Users, System, Applications…) is most of the disk:
             // its size waits for "Calculate size", as in the list (issue 324)
             let parent = url.deletingLastPathComponent()
             let atRoot = parent.path == "/" || ((try? parent.resourceValues(forKeys: [.isVolumeKey]).isVolume) ?? false)
             let isVolume = (try? url.resourceValues(forKeys: [.isVolumeKey]).isVolume) ?? false
             if !atRoot && !isVolume {
-                out.append((String(localized: "Size"), formatSize(bytes: folderSize(path: url.path))))
+                out.append((String(localized: "Size"), .text(formatSize(bytes: folderSize(path: url.path)))))
             }
         } else if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
             let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
             let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int
         {
-            out.append((String(localized: "Dimensions"), "\(w) × \(h)"))
+            out.append((String(localized: "Dimensions"), .text("\(w) × \(h)")))
             if let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any], let taken = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
-                out.append((String(localized: "Taken"), taken))
+                out.append((String(localized: "Taken"), .text(taken)))
             }
             if let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any], let model = tiff[kCGImagePropertyTIFFModel] as? String {
-                out.append((String(localized: "Camera"), model))
+                out.append((String(localized: "Camera"), .text(model)))
             }
         } else {
             let asset = AVURLAsset(url: url)
@@ -358,11 +392,11 @@ final class PreviewPane: FlippedView {
             if seconds > 0 {
                 let s = Int(seconds.rounded())
                 let text = s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
-                out.append((String(localized: "Length"), text))
+                out.append((String(localized: "Length"), .text(text)))
             }
         }
         if let tags = try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames, !tags.isEmpty {
-            out.append((String(localized: "Tags"), tags.joined(separator: ", ")))
+            out.append((String(localized: "Tags"), .tags(tags)))
         }
         return out
     }
