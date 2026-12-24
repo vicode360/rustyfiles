@@ -531,10 +531,20 @@ final class TextCellView: HoverView {
     /// A 14 px icon before the text (the Status column's cloud or check), in the accent
     /// colour or a quiet one.
     var icon: (name: String, accent: Bool)? { didSet { needsDisplay = true } }
+    /// Coloured tag chips for the Tags column (issue 4539).
+    var tags: [TagChip.Item] = [] { didSet { needsDisplay = true } }
+
+    override func accessibilityValue() -> Any? {
+        tags.isEmpty ? super.accessibilityValue() : tags.map(\.name).joined(separator: ", ")
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let p = Palette.of(self)
         var r = NSRect(x: leadPad, y: topInset, width: max(bounds.width - leadPad - trailPad, 0), height: bounds.height - topInset)
+        if !tags.isEmpty {
+            TagChip.drawSingleLine(tags, in: r, font: Metrics.textXs, palette: p)
+            return
+        }
         if let icon {
             Draw.icon(icon.name, in: NSRect(x: r.minX, y: r.minY, width: 14, height: r.height), size: 14, color: icon.accent ? p.accent : p.textTertiary)
             r.origin.x += 20

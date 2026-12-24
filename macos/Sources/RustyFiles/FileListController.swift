@@ -107,7 +107,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     /// Each row's group header, for the first row of every group (details only).
     private var groupTitles: [Int: String] = [:]
     /// Tags and Git states of the folder shown, by name (filled when their columns are on).
-    private var tagsByName: [String: String] = [:]
+    private var tagsByName: [String: [String]] = [:]
     private var gitByName: [String: String] = [:]
     /// The Spotlight properties of the items, for the property columns that are on.
     private var propsByName: [String: [ListColumn: String]] = [:]
@@ -889,6 +889,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             if let url { loadColumnData(url) }
             applyColumnWidths()
             reloadItems()
+        case "tagList":
+            // refresh tag colours without wiping Git/Spotlight column caches (issue 4539)
+            previewPane.refreshTags()
+            if viewMode == .details && AppSettings.showsColumn(.tags) { table.reloadData() }
         case "columnViewStartAtFolder":
             updateMillerColumns()
         case "groupBy":
@@ -2516,6 +2520,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         cell.isLink = false
         cell.onClick = nil
         cell.icon = nil
+        cell.tags = []
+        cell.toolTip = nil
         cell.alphaValue = faded(item, row: row) ? 0.5 : 1
         switch col {
         case .status:
@@ -2529,7 +2535,12 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             }
         case .modified: cell.text = display.date(item.modifiedMs)
         case .created: cell.text = item.createdMs > 0 ? display.date(item.createdMs) : ""
-        case .tags: cell.text = tagsByName[item.name] ?? ""
+        case .tags:
+            // resolve tag colours from TagStore for pill chips (issue 4539)
+            let names = tagsByName[item.name] ?? []
+            cell.text = ""
+            cell.tags = TagStore.items(for: names)
+            cell.toolTip = names.isEmpty ? nil : names.joined(separator: ", ")
         case .git: cell.text = gitByName[item.name] ?? ""
         case .dimensions, .duration, .artist, .album, .title, .camera: cell.text = propsByName[item.name]?[col] ?? ""
         case .folder:
@@ -3380,12 +3391,12 @@ extension FileListController {
         let props = ListColumn.optional.filter { $0.isProperty && AppSettings.showsColumn($0) }
         guard wantTags || wantGit || !props.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
-            var tags: [String: String] = [:]
+            var tags: [String: [String]] = [:]
             if wantTags {
                 let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
                 for n in names {
                     if let t = try? dir.appendingPathComponent(n).resourceValues(forKeys: [.tagNamesKey]).tagNames, !t.isEmpty {
-                        tags[n] = t.joined(separator: ", ")
+                        tags[n] = t
                     }
                 }
             }
