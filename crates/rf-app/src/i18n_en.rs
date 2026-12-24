@@ -2812,6 +2812,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu program artık bulunamıyor, bu yüzden klasörler açılmıyor olabilir (\"Uygulama bulunamadı\").", "That program can't be found anymore, so folders may not open at all (\"Application not found\")."),
     ("Yine de rustyfiles kullansın", "Use rustyfiles anyway"),
     ("Etiketi kaldır", "Remove tag"),
+    ("Tüm etiketleri kaldır", "Remove all tags"),
     ("Seç", "Select"),
     ("Seçtiğim klasör", "A folder of my choice"),
     ("Sekmelerde kapatma düğmesi", "Close buttons on tabs"),
