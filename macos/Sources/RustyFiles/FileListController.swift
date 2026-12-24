@@ -79,12 +79,12 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         return p
     }()
     private let display = ItemDisplay()
-    private var geometry = ListGeometry()
+    private(set) var geometry = ListGeometry()
     /// The glass lens under the selected row when exactly one row is selected; it slides from
     /// row to row. A 30 px row gets a capsule (glass.rs `LensShape::Row`).
     private let listLens = LensView(cornerRadius: Metrics.rowHeight / 2, tinted: true)
 
-    private var displayedFolder: Folder?
+    private(set) var displayedFolder: Folder?
     var folder: Folder? { card.blocksFileInteraction ? nil : displayedFolder }
     private(set) var url: URL?
     private var springTarget: URL?
@@ -222,6 +222,26 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             guard let self else { return nil }
             self.table.deselectAll(nil)
             return self.contextMenu()
+        }
+        scroll.drawBelowDocument = { [weak self] dirty in
+            // Paint trailing alternating stripes inside the bottom content inset owned by the scroll view (issue 3600).
+            guard let self, AppSettings.alternatingRows && AppSettings.extendAlternatingRows else { return }
+            let docBottom = self.scroll.convert(NSPoint(x: 0, y: self.table.bounds.maxY), from: self.table).y
+            let clipY = max(docBottom, 0)
+            guard dirty.maxY > clipY else { return }
+            let tableMaxY = self.table.convert(NSPoint(x: 0, y: self.scroll.bounds.maxY), from: self.scroll).y
+            let rects = self.table.trailingStripeRects(maxY: tableMaxY)
+            guard !rects.isEmpty else { return }
+            let p = Palette.of(self.scroll)
+            NSGraphicsContext.saveGraphicsState()
+            NSRect(x: 0, y: clipY, width: self.scroll.bounds.width, height: max(self.scroll.bounds.maxY - clipY, 0)).clip()
+            for r in rects {
+                let sr = self.scroll.convert(r, from: self.table)
+                if sr.intersects(dirty) {
+                    Draw.roundedRect(sr, radius: Metrics.radiusSmall, fill: p.stripe)
+                }
+            }
+            NSGraphicsContext.restoreGraphicsState()
         }
 
         tileLayout.itemSize = NSSize(width: TileMetrics.width, height: TileMetrics.rowHeight - TileMetrics.gap)
@@ -868,9 +888,21 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         case "packageExtensions":
             if folder != nil { reloadItems() }
             for column in millerLeft + [millerNext] { column.documentView?.needsDisplay = true }
-        case "hoverDetails", "detailsThumbnails", "alternatingRows", "autoFolderSizes", "folderSizesAtDriveTop", "folderSizesOnNetwork":
+        case "hoverDetails", "detailsThumbnails", "autoFolderSizes", "folderSizesAtDriveTop", "folderSizesOnNetwork":
             if folder != nil { reloadItems() }
             placeListLens(animated: false)
+        case "alternatingRows":
+            if folder != nil { reloadItems() }
+            placeListLens(animated: false)
+            table.needsDisplay = true
+            scroll.needsDisplay = true
+            for column in millerLeft + [millerNext] { column.documentView?.needsDisplay = true }
+            tiles.needsDisplay = true
+        case "extendAlternatingRows":
+            table.needsDisplay = true
+            scroll.needsDisplay = true
+            for column in millerLeft + [millerNext] { column.documentView?.needsDisplay = true }
+            tiles.needsDisplay = true
         case "tileNameLines", "videoBadge":
             tileSizeChanged()
         case "toolbarCommands":
@@ -913,6 +945,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             listLens.cornerRadius = Metrics.rowHeight / 2
             tileSizeChanged()
             reloadItems()
+            scroll.needsDisplay = true
             placeListLens(animated: false)
         case "accent", "theme", "material", "surfaceWash":
             listLens.applyAppearance()
@@ -921,6 +954,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         case "fontFamily", "textPercent":
             table.rowHeight = Metrics.rowHeight
             reloadItems()
+            scroll.needsDisplay = true
             card.needsLayout = true
         case "dateStyle", "decimalSizes":
             applyColumnWidths()

@@ -126,6 +126,13 @@ extension AppSettings {
         set { store(newValue, "alternatingRows") }
     }
 
+    /// Settings › Appearance › Extend stripes to empty space: keeps alternating row stripes going
+    /// below the last item in Details, Columns and List views (issue 3600).
+    static var extendAlternatingRows: Bool {
+        get { flag("extendAlternatingRows", false) }
+        set { store(newValue, "extendAlternatingRows") }
+    }
+
     static var showCommandBar: Bool {
         get { flag("showCommandBar", true) }
         set { store(newValue, "showCommandBar") }
@@ -344,6 +351,11 @@ extension SettingsContent {
                 detail: String(localized: "In Details, List and Columns, every other row is lightly shaded, so that rows next to each other are easier to tell apart."),
                 icon: "rows-2",
                 control: .toggle(get: { AppSettings.alternatingRows }, set: { AppSettings.alternatingRows = $0 })),
+            .card(
+                title: String(localized: "Extend stripes to empty space"),
+                detail: String(localized: "Fills the empty area below the last item in Details, Columns and List views when alternating row colors are on."),
+                icon: "rows-2",
+                control: .toggle(get: { AppSettings.extendAlternatingRows }, set: { AppSettings.extendAlternatingRows = $0 })),
             .card(
                 title: String(localized: "Interface scale"),
                 detail: String(localized: "Everything in the window bigger or smaller: for a display set to a higher resolution than usual."),

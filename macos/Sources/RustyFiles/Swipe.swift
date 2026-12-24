@@ -24,6 +24,8 @@ final class SwipeScrollView: OverlayScrollView {
     /// The folder's own menu, for a right click on the room left under the last row (the
     /// content inset below the document), which the document view does not get.
     var emptyMenu: (() -> NSMenu?)?
+    /// Draws optional background content in the viewport area below the document view (issue 3600).
+    var drawBelowDocument: ((NSRect) -> Void)?
 
     /// The two-finger gesture under way: how far the fingers have moved, and where the list
     /// stood sideways when it began.
@@ -84,6 +86,26 @@ final class SwipeScrollView: OverlayScrollView {
             return documentView
         }
         return hit
+    }
+
+    private var belowVisible = false
+
+    override func reflectScrolledClipView(_ cview: NSClipView) {
+        super.reflectScrolledClipView(cview)
+        guard drawBelowDocument != nil && AppSettings.alternatingRows && AppSettings.extendAlternatingRows else {
+            belowVisible = false
+            return
+        }
+        // Only invalidate when the area below the document is (or just was) visible (issue 3600).
+        let docBottom = documentView.map { convert($0.bounds, from: $0).maxY } ?? 0
+        let nowVisible = docBottom < bounds.maxY
+        if nowVisible || belowVisible { needsDisplay = true }
+        belowVisible = nowVisible
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawBelowDocument?(dirtyRect)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

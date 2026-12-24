@@ -141,34 +141,52 @@ final class MillerRows: HoverView {
         guard let column else { return }
         let p = Palette.of(self)
         guard column.dir != nil else { return }
+        // Appearance › Alternating row colors, as in Details; the folder on the path is as dark as
+        // a hovered row, so that it still stands out from the shaded rows
+        let alternating = AppSettings.alternatingRows
+        let extend = alternating && AppSettings.extendAlternatingRows
         if column.count == 0 {
+            if extend {
+                // Row 0 is unshaded, so the "Empty" label sits on plain ground (issue 3600).
+                for r in FileTableView.extraStripeRects(existingCount: 0, startY: 4, rowHeight: ColumnMetrics.rowH, maxY: max(dirtyRect.maxY, bounds.maxY), x: 4, width: bounds.width - 9)
+                    where r.intersects(dirtyRect) {
+                    Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: p.stripe)
+                }
+            }
             Draw.text(String(localized: "Empty"), in: NSRect(x: 16, y: 12, width: bounds.width - 32, height: 18), font: Metrics.textXs, color: p.textTertiary)
             return
         }
         let hot = hoverPoint.flatMap(index(at:))
         let first = max(Int((dirtyRect.minY - 4) / ColumnMetrics.rowH), 0)
         let last = min(Int((dirtyRect.maxY - 4) / ColumnMetrics.rowH) + 1, column.count)
-        guard first < last else { return }
-        // Appearance › Alternating row colors, as in Details; the folder on the path is as dark as
-        // a hovered row, so that it still stands out from the shaded rows
-        let alternating = AppSettings.alternatingRows
-        for i in first..<last {
-            guard let item = column.item(i), let dir = column.dir else { continue }
-            let r = NSRect(x: 4, y: 4 + CGFloat(i) * ColumnMetrics.rowH, width: bounds.width - 9, height: ColumnMetrics.rowH)
-            let on = column.marked == item.name
-            if on || hot == i {
-                Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: alternating ? p.stripeHover : p.hover)
-            } else if alternating && i % 2 == 1 {
+        if first < last {
+            for i in first..<last {
+                guard let item = column.item(i), let dir = column.dir else { continue }
+                let r = NSRect(x: 4, y: 4 + CGFloat(i) * ColumnMetrics.rowH, width: bounds.width - 9, height: ColumnMetrics.rowH)
+                let on = column.marked == item.name
+                if on || hot == i {
+                    Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: alternating ? p.stripeHover : p.hover)
+                } else if alternating && i % 2 == 1 {
+                    Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: p.stripe)
+                }
+                let path = dir.appendingPathComponent(item.name).path
+                if let image = column.icon?(item, path) {
+                    image.draw(in: NSRect(x: r.minX + 8, y: r.midY - 8, width: 16, height: 16), from: .zero, operation: .sourceOver, fraction: item.hidden || Clipboard.isCut(path) ? 0.5 : 1, respectFlipped: true, hints: nil)
+                }
+                let chevron = item.isDir && !column.isPackage(item)
+                let font = on ? Metrics.textSmMedium : Metrics.textSm
+                Draw.text(item.name, in: NSRect(x: r.minX + 32, y: r.minY, width: r.width - 32 - (chevron ? 24 : 8), height: r.height), font: font, color: on ? p.text : p.textSecondary)
+                if chevron { Draw.icon("chevron-right", in: NSRect(x: r.maxX - 20, y: r.minY, width: 12, height: r.height), size: 12, color: p.textTertiary) }
+            }
+        }
+        if extend {
+            // Continue alternating stripes below the last item down to the column bottom (issue 3600).
+            let startY = 4 + CGFloat(column.count) * ColumnMetrics.rowH
+            let maxY = max(dirtyRect.maxY, bounds.maxY)
+            for r in FileTableView.extraStripeRects(existingCount: column.count, startY: startY, rowHeight: ColumnMetrics.rowH, maxY: maxY, x: 4, width: bounds.width - 9)
+                where r.intersects(dirtyRect) {
                 Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: p.stripe)
             }
-            let path = dir.appendingPathComponent(item.name).path
-            if let image = column.icon?(item, path) {
-                image.draw(in: NSRect(x: r.minX + 8, y: r.midY - 8, width: 16, height: 16), from: .zero, operation: .sourceOver, fraction: item.hidden || Clipboard.isCut(path) ? 0.5 : 1, respectFlipped: true, hints: nil)
-            }
-            let chevron = item.isDir && !column.isPackage(item)
-            let font = on ? Metrics.textSmMedium : Metrics.textSm
-            Draw.text(item.name, in: NSRect(x: r.minX + 32, y: r.minY, width: r.width - 32 - (chevron ? 24 : 8), height: r.height), font: font, color: on ? p.text : p.textSecondary)
-            if chevron { Draw.icon("chevron-right", in: NSRect(x: r.maxX - 20, y: r.minY, width: 12, height: r.height), size: 12, color: p.textTertiary) }
         }
     }
 

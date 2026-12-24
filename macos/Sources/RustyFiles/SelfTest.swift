@@ -129,6 +129,58 @@ enum SelfTest {
         tileItem.prepareForReuse()
         check(!tileItem.tile.hovered && tileItem.tile.hoverPoint == nil, "a reused grid tile forgets the old item's hover")
 
+        // Extend alternating row stripes into empty space (issue 3600): off by default, continuous parity.
+        do {
+            let defaults = UserDefaults.standard
+            let savedExtend = defaults.object(forKey: "extendAlternatingRows")
+            defaults.removeObject(forKey: "extendAlternatingRows")
+            check(AppSettings.extendAlternatingRows == false,
+                  "extendAlternatingRows defaults to false (issue 3600)")
+            if let savedExtend { defaults.set(savedExtend, forKey: "extendAlternatingRows") } else { defaults.removeObject(forKey: "extendAlternatingRows") }
+
+            let rowH: CGFloat = 30
+            let zeroRects = FileTableView.extraStripeRects(existingCount: 0, startY: 0, rowHeight: rowH, maxY: 150, x: 6, width: 200)
+            check(zeroRects == [
+                NSRect(x: 6, y: 30, width: 200, height: 30),
+                NSRect(x: 6, y: 90, width: 200, height: 30),
+            ], "extraStripeRects keeps odd-row parity for 0 items (issue 3600)")
+
+            let oddRects = FileTableView.extraStripeRects(existingCount: 3, startY: 90, rowHeight: rowH, maxY: 210, x: 6, width: 200)
+            check(oddRects == [
+                NSRect(x: 6, y: 90, width: 200, height: 30),
+                NSRect(x: 6, y: 150, width: 200, height: 30),
+            ], "extraStripeRects starts immediately after an odd row count with zero gap (issue 3600)")
+
+            let evenRects = FileTableView.extraStripeRects(existingCount: 4, startY: 120, rowHeight: rowH, maxY: 240, x: 6, width: 200)
+            check(evenRects == [
+                NSRect(x: 6, y: 150, width: 200, height: 30),
+                NSRect(x: 6, y: 210, width: 200, height: 30),
+            ], "extraStripeRects skips one row after an even row count with no duplicate stripe (issue 3600)")
+
+            let emptyRange = FileTableView.extraStripeRects(existingCount: 3, startY: 120, rowHeight: rowH, maxY: 120, x: 6, width: 200)
+            check(emptyRange.isEmpty, "extraStripeRects returns empty when there is no room below the last row (issue 3600)")
+
+            let listRects = FileTableView.extraStripeRects(existingCount: 3, startY: 8 + 3 * 32, rowHeight: 28, step: 32, maxY: 200, x: 6, width: 240)
+            check(listRects == [
+                NSRect(x: 6, y: 104, width: 240, height: 28),
+                NSRect(x: 6, y: 168, width: 240, height: 28),
+            ], "extraStripeRects supports custom step/gap for List view alignment (issue 3600)")
+
+            let sampleRow = FileRowView(frame: NSRect(x: 0, y: 0, width: 400, height: Metrics.rowHeight))
+            sampleRow.geometry = ListGeometry(gutter: 24)
+            let detailsBox = sampleRow.box
+            let detailsStripes = FileTableView.extraStripeRects(existingCount: 1, startY: Metrics.rowHeight, rowHeight: Metrics.rowHeight, maxY: Metrics.rowHeight * 2, x: detailsBox.minX, width: detailsBox.width)
+            check(detailsStripes == [NSRect(x: 6, y: Metrics.rowHeight, width: 400 - 6 - (6 + 24), height: Metrics.rowHeight)],
+                  "extraStripeRects matches Details row box geometry and rowHeight (issue 3600)")
+
+            sampleRow.inColumn = true
+            sampleRow.frame = NSRect(x: 0, y: 0, width: 250, height: ColumnMetrics.rowH)
+            let columnBox = sampleRow.box
+            let columnStripes = FileTableView.extraStripeRects(existingCount: 1, startY: 4 + ColumnMetrics.rowH, rowHeight: ColumnMetrics.rowH, maxY: 4 + ColumnMetrics.rowH * 2, x: columnBox.minX, width: columnBox.width)
+            check(columnStripes == [NSRect(x: 4, y: 4 + ColumnMetrics.rowH, width: 241, height: ColumnMetrics.rowH)],
+                  "extraStripeRects matches Columns row box geometry and rowH (issue 3600)")
+        }
+
         // Folder previews in Tiles (issue 3249): the collage the tile gate asks for, and the
         // signals the gate itself reads (a package, a custom icon) where they live.
         do {
