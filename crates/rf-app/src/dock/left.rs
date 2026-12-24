@@ -56,6 +56,12 @@ pub struct LeftIsland {
     carry_watch: Option<gpui::Task<()>>,
     /// The release that ended a carry is not a click on the launcher it began on.
     swallow_click: bool,
+    /// One slot shared by the lyrics and the widening Start field, including the launchers' hit boxes.
+    lyrics_slot: bool,
+    lyrics_wake: Option<(Instant, Task<()>)>,
+    lyrics_hover: start_button::Track,
+    /// A detached Start panel hides the lyrics without taking their place.
+    start_open: bool,
 }
 
 /// A pressed launcher. `moving`: the pointer has left the place of the press, so it is a drag and no longer a click.
@@ -94,6 +100,29 @@ fn island_at_screen(kind: Kind, at: Option<(i32, i32)>, cx: &App) -> bool {
 const PIN: f32 = plan::BUTTON;
 const PIN_GAP: f32 = 4.0;
 const PIN_START_GAP: f32 = plan::WEATHER_GAP;
+
+/// The controls borrow space from the text, keeping the left island and its neighbours still.
+const LYRICS_GAP: f32 = plan::WEATHER_GAP;
+const LYRICS_COVER: f32 = 28.0;
+const LYRICS_COVER_GAP: f32 = 8.0;
+const LYRICS_TEXT_W: f32 = super::lyrics::TEXT_W;
+const LYRICS_PAD_X: f32 = 6.0;
+const LYRICS_BLOCK_W: f32 = LYRICS_GAP + LYRICS_PAD_X * 2.0 + LYRICS_COVER + LYRICS_COVER_GAP + LYRICS_TEXT_W;
+/// Inline media controls revealed smoothly on hover (Previous / Play-Pause / Next).
+const LYRICS_BTN: f32 = 22.0;
+const LYRICS_BTN_GAP: f32 = 2.0;
+const LYRICS_CONTROLS_W: f32 = 6.0 + 3.0 * LYRICS_BTN + 2.0 * LYRICS_BTN_GAP;
+
+fn lyrics_slot(active: bool, start_open: bool, grown: Option<super::grow_host::IslandFade>, attached: bool) -> bool {
+    active && (attached || (!start_open && grown.is_none_or(|g| !g.field_hidden && g.weather > 0.01)))
+}
+
+/// Follow the actual field edge in either direction, including a reversal mid-flight.
+fn lyrics_slide(field_right: f32, slot_left: f32) -> (f32, f32) {
+    let shift = (field_right - slot_left).clamp(0.0, LYRICS_BLOCK_W);
+    let t = shift / LYRICS_BLOCK_W;
+    (shift, 1.0 - t * t * (3.0 - 2.0 * t))
+}
 
 /// What `n` launchers add to the island's width.
 pub(super) fn pins_extra(n: usize) -> f32 {
@@ -135,8 +164,13 @@ impl LeftIsland {
             carry: None,
             carry_watch: None,
             swallow_click: false,
+            lyrics_slot: false,
+            lyrics_wake: None,
+            lyrics_hover: start_button::Track::at_rest(0.),
+            start_open: false,
         };
         me.sync_hover_grow(cx);
+        me.sync_lyrics(super::grow_host::island_fade(mon, Kind::Left, cx), super::grow_host::start_field_right(mon, cx), cx);
         me.set_weather_source(city, location, cx);
         me
     }
@@ -150,6 +184,11 @@ impl LeftIsland {
         self.pins_n
     }
 
+    /// Whether this island currently holds the lyrics slot.
+    pub(super) fn lyrics_showing(&self) -> bool {
+        self.lyrics_slot
+    }
+
     /// The width without the launchers: the padding, the logo, the search, the weather on the home dock, the padding.
     fn base_width(&self) -> f32 {
         if !self.mon.is_home() {
@@ -157,7 +196,34 @@ impl LeftIsland {
             return plan::left_width_secondary(self.search);
         }
         let temp = self.weather.map(|o| o.text());
-        plan::left_width_lines(temp.as_deref(), self.condition_text())
+        let lyrics_w = if self.lyrics_slot { LYRICS_BLOCK_W } else { 0.0 };
+        plan::left_width_lines(temp.as_deref(), self.condition_text()) + lyrics_w
+    }
+
+    fn sync_lyrics(&mut self, grown: Option<super::grow_host::IslandFade>, field_right: Option<f32>, cx: &App) -> bool {
+        let active = self.mon.is_home() && !super::host::vertical(cx) && super::lyrics::current(cx).is_some();
+        let attached = field_right.is_some();
+        let slot = lyrics_slot(active, self.start_open, grown, attached);
+        let changed = std::mem::replace(&mut self.lyrics_slot, slot) != slot;
+        if !slot { self.lyrics_wake = None; }
+        if (changed && !slot) || attached {
+            self.lyrics_hover = start_button::Track::at_rest(0.);
+        }
+        changed
+    }
+
+    pub fn lyrics_changed(&mut self, cx: &mut Context<Self>) {
+        let field_right = super::grow_host::start_field_right(self.mon, cx);
+        if self.sync_lyrics(super::grow_host::island_fade(self.mon, Kind::Left, cx), field_right, cx) {
+            self.report_width(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn visibility_changed(&mut self, cx: &mut Context<Self>) {
+        // A hidden window can miss the pointer leaving. Its contents still own their width (#4299).
+        self.lyrics_hover = start_button::Track::at_rest(0.);
+        cx.notify();
     }
 
     /// The left button went down on a launcher. Nothing shows yet: it is a click until the pointer moves away. From here the pointer
@@ -323,11 +389,12 @@ impl LeftIsland {
     }
 
     /// The Start panel opened or closed (told by `panel.rs`): the logo keeps its plate while it is open, and plays one press and release
-    /// when it was opened by the keyboard or the search field.
+    /// when it was opened by the keyboard or the search field. Synchronized lyrics hide while Start is open and return when it closes.
     pub fn panel_changed(&mut self, open: bool, cx: &mut Context<Self>) {
         let (now, animate) = (self.now_ms(), crate::settings::animations());
         self.button.panel_changed(open, now, animate);
-        cx.notify();
+        self.start_open = open;
+        self.lyrics_changed(cx);
     }
 
     /// Opens the dock's glass context menu anchored at the current cursor X position.
@@ -636,6 +703,10 @@ impl Render for LeftIsland {
         if self.button.moving(now) {
             window.request_animation_frame();
         }
+        // The panel's field can outlast the Start open flag. Sample the fade before measuring the row (#4299).
+        let grown = super::grow_host::island_fade(self.mon, Kind::Left, cx);
+        let field_right = super::grow_host::start_field_right(self.mon, cx);
+        self.sync_lyrics(grown, field_right, cx);
         // a layout that changed the display's room (a monitor, a size) may take the condition line away or give it back: the width is
         // reported again from a task, never from inside this render
         if self.sync_room(cx) | self.sync_content(cx) || (self.wanted_length(cx) - self.reported).abs() > 0.5 {
@@ -648,7 +719,6 @@ impl Render for LeftIsland {
         // While the panel's glass has grown out of this island (grow_host.rs) the island's own glass is put away and the island paints no
         // fill of its own; the row itself stays exactly as it is (the logo, the weather), except that the search field is the panel's
         // now: the island's window is never activated and cannot take keys, so the panel draws its own field in this place.
-        let grown = super::grow_host::island_fade(self.mon, Kind::Left, cx);
         let fallback = fallback && grown.is_none();
         let field_hidden = grown.is_some_and(|g| g.field_hidden);
         // the panel's field widens over the weather's room while the Start panel is open: the weather fades with the glass's motion
@@ -783,6 +853,16 @@ impl Render for LeftIsland {
 
         // the picture at the left of the temperature and, when the display has room, the condition in words under it
         let words = if vertical { None } else { self.condition_text() };
+        // The widened field is in the panel below the island's window.
+        let forward_to_field = |d: Div| {
+            d.cursor_text()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| super::panel::focus_start_field(cx))
+                .on_mouse_down(MouseButton::Right, |ev, window, cx| {
+                    cx.stop_propagation();
+                    let pos = window.bounds().origin + ev.position;
+                    cx.defer(move |cx| super::panel::start_field_context_menu(pos, cx));
+                })
+        };
         let weather = self.weather.map(|o| {
             // the text column is exactly as wide as the plan says (the island's width is the sum), whatever the real font makes of the
             // words: a longer one is cut with an ellipsis inside the column and never pushes into the search field
@@ -802,19 +882,94 @@ impl Render for LeftIsland {
                 .when(vertical, |d| d.flex_col().mt(px(plan::WEATHER_GAP * k)).gap(px(2. * k)))
                 .items_center()
                 .opacity(weather_alpha)
-                // (the panel's widened field lies under this part of the island's window: a press here is a press on that field)
-                .when(field_hidden, |d| {
-                    d.cursor_text()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| super::panel::focus_start_field(cx))
-                        .on_mouse_down(MouseButton::Right, |ev, window, cx| {
-                            cx.stop_propagation();
-                            let pos = window.bounds().origin + ev.position;
-                            cx.defer(move |cx| super::panel::start_field_context_menu(pos, cx));
-                        })
-                })
-                .child(Icon::new(picture_icon(plan::weather_picture(o.code, o.is_day))).size(px(plan::WEATHER_ICON * k)).text_color(pal.text().hsla()))
+                .when(field_hidden, forward_to_field)
+                .child(Icon::new(picture_icon(plan::weather_picture(o.code, o.is_day))).size(px(plan::WEATHER_ICON * k)).flex_shrink_0().text_color(pal.text().hsla()))
                 .child(text)
         });
+
+        // Clip at the island edge (or before the pins). Where the panel takes over,
+        // this window passes presses on to the field, never to the media controls.
+        let mut next_wake = None;
+        let lyrics = super::lyrics::current(cx).filter(|_| self.lyrics_slot).map(|(ly, session)| {
+            use rf_win::sysstatus::media::Transport;
+            let slot_left = self.base_width() - plan::SIDE_PAD - LYRICS_BLOCK_W;
+            let (shift, alpha) = field_right
+                .map_or((0.0, weather_alpha), |right| lyrics_slide(right, slot_left));
+            let slot = div().relative().flex_shrink_0().overflow_hidden()
+                .w(px(LYRICS_BLOCK_W * k)).h(px(plan::SEARCH_H * k))
+                .when(field_hidden, forward_to_field);
+            if alpha <= 0.01 {
+                return slot;
+            }
+            if self.lyrics_hover.busy(now) {
+                window.request_animation_frame();
+            }
+            let ht = self.lyrics_hover.value(now);
+            let fg = pal.text().hsla();
+            let cover = div().relative().size(px(LYRICS_COVER * k)).flex_shrink_0()
+                .rounded(px(7. * k)).overflow_hidden().bg(plate).flex().items_center().justify_center()
+                .child(match &ly.cover {
+                    Some(im) => gpui_kit::img(im.clone()).size_full().into_any_element(),
+                    None => Icon::new(L::Music).size(px(14. * k)).text_color(fg).into_any_element(),
+                })
+                .when(!session.playing, |d| d.child(
+                    div().absolute().inset_0().bg(hsla(0., 0., 0., 0.46)).opacity(1. - ht)
+                        .flex().items_center().justify_center()
+                        .child(Icon::new(L::Play).size(px(13. * k)).text_color(white()))
+                ));
+            let button = |id: &'static str, icon: L, enabled: bool, cmd: Transport| {
+                div().id(id).size(px(LYRICS_BTN * k)).flex_shrink_0().rounded_full()
+                    .flex().items_center().justify_center().opacity(if enabled { 1.0 } else { 0.4 })
+                    .when(cmd == Transport::PlayPause, |d| d.bg(drop_fill))
+                    .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(plate)).active(move |s| s.bg(pressed)))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| super::lyrics::send_transport(cmd, cx))
+                    .child(Icon::new(icon).size(px(13. * k)).text_color(fg))
+            };
+            let controls = (ht > 0.).then(|| {
+                h_flex().w(px(LYRICS_CONTROLS_W * ht * k)).flex_shrink_0().overflow_hidden()
+                    .opacity(ht).items_center().justify_end().gap(px(LYRICS_BTN_GAP * k))
+                    .child(button("dock-lyrics-prev", L::SkipBack, session.can_previous, Transport::Previous))
+                    .child(button("dock-lyrics-play", if session.playing { L::Pause } else { L::Play }, session.can_toggle, Transport::PlayPause))
+                    .child(button("dock-lyrics-next", L::SkipForward, session.can_next, Transport::Next))
+            });
+            let text_width = LYRICS_TEXT_W - LYRICS_CONTROLS_W * ht;
+            let (column, wake) = ly.column(window, k, text_width, fg, secondary);
+            next_wake = wake;
+            let row = h_flex().id("dock-left-lyrics").absolute().top_0().left(px((LYRICS_GAP + shift) * k))
+                .w(px((LYRICS_BLOCK_W - LYRICS_GAP) * k)).px(px(LYRICS_PAD_X * k))
+                .h_full().items_center().rounded(px(8. * k)).opacity(alpha)
+                .when(!field_hidden, |d| {
+                    d.cursor_pointer().hover(move |s| s.bg(drop_fill))
+                        .on_hover(cx.listener(|me, on: &bool, _, cx| {
+                            let ms = if crate::settings::animations() { 160 } else { 0 };
+                            let target = if *on && !me.start_open { 1. } else { 0. };
+                            me.lyrics_hover.go(me.now_ms(), &[(0, ms, target, start_button::Ease::Out)]);
+                            cx.notify();
+                        }))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| super::lyrics::send_transport(Transport::PlayPause, cx))
+                        .on_mouse_down(MouseButton::Middle, |_, _, cx| super::lyrics::send_transport(Transport::Next, cx))
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| super::lyrics::open_settings(cx))
+                })
+                .child(cover)
+                .child(column.ml(px(LYRICS_COVER_GAP * k)))
+                .children(controls);
+            slot.child(row)
+        });
+        // Keep a single timer through unrelated redraws. A new cue or a pause cancels it.
+        match next_wake {
+            None => self.lyrics_wake = None,
+            Some(at) if self.lyrics_wake.as_ref().is_none_or(|(old, _)| (*old - at).max(at - *old) > Duration::from_millis(1)) => {
+                let task = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(at.saturating_duration_since(Instant::now())).await;
+                    let _ = this.update(cx, |me, cx| {
+                        me.lyrics_wake = None;
+                        cx.notify();
+                    });
+                });
+                self.lyrics_wake = Some((at, task));
+            }
+            _ => {}
+        }
 
         // The launchers at the island's right end: the island's own (apps dropped on it, which stand here whether they run or not)
         // and, with the setting, the middle island's pinned apps that are not running (issue 137). A click starts the app or brings
@@ -914,13 +1069,39 @@ impl Render for LeftIsland {
             // the desktop, or the Start panel, whose classic apps are dragged as their shortcut files). The island lights up under it.
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill).rounded(px(rf_win::dock::layout::radius() * k)))
             .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| super::own_pins::pin_left_paths(paths.paths().to_vec(), cx)))
-            .child(h_flex().size_full().when(!vertical, |d| d.px(px(plan::SIDE_PAD * k))).when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k))).items_center().when(show_logo, |d| d.child(logo)).children(search).children(weather).children(launchers))
+            .child(h_flex().size_full().when(!vertical, |d| d.px(px(plan::SIDE_PAD * k))).when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k))).items_center().when(show_logo, |d| d.child(logo)).children(search).children(weather).children(lyrics).children(launchers))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{WeatherPicture, carry_begins, is_left_click, island_width, pin_boxes_from, picture_icon, start_hover_grows, width_to_report};
+
+    #[test]
+    fn detached_start_releases_the_slot_and_attached_start_fills_it_with_search() {
+        use super::lyrics_slot;
+        let fade = |field_hidden, weather| Some(crate::dock::grow_host::IslandFade { field_hidden, weather, moving: true });
+        assert!(!lyrics_slot(false, false, None, false));
+        assert!(!lyrics_slot(true, true, None, false));
+        assert!(!lyrics_slot(true, false, fade(true, 1.0), false));
+        assert!(!lyrics_slot(true, false, fade(false, 0.01), false));
+        assert!(lyrics_slot(true, false, fade(false, 0.02), false));
+        assert!(lyrics_slot(true, false, None, false));
+        assert!(lyrics_slot(true, true, None, true));
+        assert!(lyrics_slot(true, true, fade(true, 0.0), true));
+        assert!(lyrics_slot(true, false, fade(true, 0.0), true));
+        assert!(!lyrics_slot(false, true, fade(true, 0.0), true));
+    }
+
+    #[test]
+    fn lyrics_slide_only_as_the_field_crosses_their_slot() {
+        use super::{LYRICS_BLOCK_W as w, lyrics_slide};
+        let left = 300.0;
+        assert_eq!(lyrics_slide(left - 60.0, left), (0.0, 1.0));
+        assert_eq!(lyrics_slide(left + w / 2.0, left), (w / 2.0, 0.5));
+        assert_eq!(lyrics_slide(left + w + 10.0, left), (w, 0.0));
+        assert_eq!(lyrics_slide(left, left), (0.0, 1.0));
+    }
 
     #[test]
     fn a_pressed_launcher_is_in_the_hand_only_after_the_pointer_has_moved_away() {
