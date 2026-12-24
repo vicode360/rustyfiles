@@ -23,6 +23,12 @@ final class ItemDisplay {
         c.countLimit = 5000
         return c
     }()
+    /// Badged symlink icons, bounded so browsing folders with many symlinks stays capped (issue 5449).
+    private let linkIcons: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 500
+        return c
+    }()
     /// Whether a folder's items lie on a local disk: on a network share every folder's attributes
     /// would be a round trip, so there folders keep the plain icon.
     private var localParents: [String: Bool] = [:]
@@ -68,18 +74,85 @@ final class ItemDisplay {
     }
 
     func icon(_ item: FileItem, path: String) -> NSImage {
+        let base: NSImage
+        let cacheKey: String
         if isPackage(item) {
-            if let cached = packageIcons.object(forKey: path as NSString) { return cached }
-            let image = NSWorkspace.shared.icon(forFile: path)
-            packageIcons.setObject(image, forKey: path as NSString)
-            return image
+            if let cached = packageIcons.object(forKey: path as NSString) {
+                base = cached
+            } else {
+                let image = NSWorkspace.shared.icon(forFile: path)
+                packageIcons.setObject(image, forKey: path as NSString)
+                base = image
+            }
+            cacheKey = "pkg\u{0}\(path)"
+        } else if item.isDir {
+            if let own = ownFolderIcon(item, path: path) {
+                base = own
+                cacheKey = "dir\u{0}\(path)\u{0}\(item.modifiedMs)"
+            } else {
+                base = folderIcon
+                cacheKey = "dir"
+            }
+        } else {
+            if let cached = iconByExt[item.ext] {
+                base = cached
+            } else {
+                let type = item.ext.isEmpty ? UTType.data : (UTType(filenameExtension: item.ext) ?? .data)
+                let image = NSWorkspace.shared.icon(for: type)
+                iconByExt[item.ext] = image
+                base = image
+            }
+            cacheKey = "ext\u{0}\(item.ext)"
         }
-        if item.isDir { return ownFolderIcon(item, path: path) ?? folderIcon }
-        if let cached = iconByExt[item.ext] { return cached }
-        let type = item.ext.isEmpty ? UTType.data : (UTType(filenameExtension: item.ext) ?? .data)
-        let image = NSWorkspace.shared.icon(for: type)
-        iconByExt[item.ext] = image
-        return image
+        guard item.link else { return base }
+        if let hit = linkIcons.object(forKey: cacheKey as NSString) { return hit }
+        let badged = withLinkBadge(base)
+        linkIcons.setObject(badged, forKey: cacheKey as NSString)
+        return badged
+    }
+
+    /// Returns a copy of `base` with a Finder-style curved arrow badge in the bottom-left corner
+    /// for symbolic links, never mutating the source image (issue 5449). Vector paths keep the
+    /// badge sharp when scaled on Retina displays.
+    func withLinkBadge(_ base: NSImage) -> NSImage {
+        let size = base.size
+        guard size.width > 0, size.height > 0 else { return base }
+        return NSImage(size: size, flipped: false) { rect in
+            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            let side = min(rect.width, rect.height)
+            guard side >= 8 else { return true }
+            let ratio = min(0.38, max(0.30, 0.38 - (side - 32) * 0.00125))
+            let badgeSize = side * ratio
+            let inset = max(0.5, badgeSize * 0.10)
+            let badgeRect = NSRect(x: rect.minX + inset, y: rect.minY + inset, width: badgeSize, height: badgeSize)
+            let radius = badgeSize * 0.22
+            let border = min(1.0, max(0.5, badgeSize * 0.04))
+
+            let bg = NSBezierPath(roundedRect: badgeRect, xRadius: radius, yRadius: radius)
+            NSColor.white.withAlphaComponent(0.96).setFill()
+            bg.fill()
+            let strokeRect = badgeRect.insetBy(dx: border / 2, dy: border / 2)
+            let strokePath = NSBezierPath(roundedRect: strokeRect, xRadius: max(0, radius - border / 2), yRadius: max(0, radius - border / 2))
+            strokePath.lineWidth = border
+            NSColor(white: 0, alpha: 0.28).setStroke()
+            strokePath.stroke()
+
+            func pt(_ nx: CGFloat, _ ny: CGFloat) -> NSPoint {
+                NSPoint(x: badgeRect.minX + nx * badgeRect.width, y: badgeRect.minY + ny * badgeRect.height)
+            }
+            let arrow = NSBezierPath()
+            arrow.move(to: pt(0.20, 0.20))
+            arrow.curve(to: pt(0.54, 0.64), controlPoint1: pt(0.20, 0.50), controlPoint2: pt(0.34, 0.64))
+            arrow.line(to: pt(0.54, 0.80))
+            arrow.line(to: pt(0.83, 0.52))
+            arrow.line(to: pt(0.54, 0.24))
+            arrow.line(to: pt(0.54, 0.40))
+            arrow.curve(to: pt(0.20, 0.20), controlPoint1: pt(0.38, 0.40), controlPoint2: pt(0.27, 0.34))
+            arrow.close()
+            NSColor(white: 0.12, alpha: 1).setFill()
+            arrow.fill()
+            return true
+        }
     }
 
     /// A folder's own icon, as Finder shows it (issue 2343), or nil for a plain folder. Windows'

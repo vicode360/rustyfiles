@@ -512,7 +512,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { finish(root) } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { finish(root) } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -896,6 +896,101 @@ enum SelfTest {
         } else {
             check(false, "a folder with its own icon shows it in the list (issue 2343)")
         }
+        done()
+    }
+
+    /// 20b. symbolic links carry a bottom-left badge without mutating cached base icons (issue 5449).
+    private static func symlinkBadge(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default
+        let dir = root.appendingPathComponent("symlink-badge")
+        let realFile = dir.appendingPathComponent("real.txt")
+        let realDir = dir.appendingPathComponent("real-dir")
+        let fileLink = dir.appendingPathComponent("file-link.txt")
+        let dirLink = dir.appendingPathComponent("dir-link")
+        let brokenLink = dir.appendingPathComponent("broken-link.txt")
+        try? fm.createDirectory(at: realDir, withIntermediateDirectories: true)
+        fm.createFile(atPath: realFile.path, contents: Data("x".utf8))
+        func ln(_ target: String, _ link: String) -> Bool {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/ln")
+            p.arguments = ["-s", target, link]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return false }
+            p.waitUntilExit()
+            return p.terminationStatus == 0
+        }
+        guard ln("real.txt", fileLink.path),
+              ln("real-dir", dirLink.path),
+              ln("/nonexistent-rf-5449-target", brokenLink.path),
+              let f = try? Folder.open(path: dir.path, column: .name, ascending: true, foldersFirst: true, showHidden: false)
+        else {
+            check(false, "symlink badge fixture creates symlinks and opens folder (issue 5449)")
+            return done()
+        }
+        func entry(_ name: String) -> FileItem? { f.rowOf(name: name).flatMap { f.item(row: $0) } }
+        guard let fi = entry("real.txt"), let di = entry("real-dir"),
+              let fl = entry("file-link.txt"), let dl = entry("dir-link"), let bl = entry("broken-link.txt")
+        else {
+            check(false, "symlink badge fixture lists all items (issue 5449)")
+            return done()
+        }
+        check(!fi.link && !di.link && fl.link && dl.link && bl.link,
+              "Folder reports link == true only for file, directory and broken symlinks (issue 5449)")
+        func render(_ image: NSImage, side: Int = 64) -> NSBitmapImageRep {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            image.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            return rep
+        }
+        func diffPixels(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, x: Range<Int>, y: Range<Int>) -> Int {
+            var count = 0
+            for py in y {
+                for px in x {
+                    guard let ca = a.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB),
+                          let cb = b.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { continue }
+                    if abs(ca.redComponent - cb.redComponent) > 0.02
+                        || abs(ca.greenComponent - cb.greenComponent) > 0.02
+                        || abs(ca.blueComponent - cb.blueComponent) > 0.02
+                        || abs(ca.alphaComponent - cb.alphaComponent) > 0.02 {
+                        count += 1
+                    }
+                }
+            }
+            return count
+        }
+        let display = ItemDisplay()
+        let fileIconBefore = display.icon(fi, path: realFile.path)
+        let dirIconBefore = display.icon(di, path: realDir.path)
+        let fileRepBefore = render(fileIconBefore)
+        let dirRepBefore = render(dirIconBefore)
+        let fileLinkRep = render(display.icon(fl, path: fileLink.path))
+        let dirLinkRep = render(display.icon(dl, path: dirLink.path))
+        let brokenLinkRep = render(display.icon(bl, path: brokenLink.path))
+        let fileIconAfter = display.icon(fi, path: realFile.path)
+        let dirIconAfter = display.icon(di, path: realDir.path)
+        let blX = 0..<32, blY = 32..<64
+        check(diffPixels(fileRepBefore, fileLinkRep, x: blX, y: blY) > 20,
+              "file symlink icon shows a distinct bottom-left badge (issue 5449)")
+        check(diffPixels(dirRepBefore, dirLinkRep, x: blX, y: blY) > 20,
+              "directory symlink icon shows a distinct bottom-left badge (issue 5449)")
+        check(diffPixels(fileRepBefore, brokenLinkRep, x: blX, y: blY) > 20,
+              "broken symlink icon shows a distinct bottom-left badge (issue 5449)")
+        check(fileIconBefore === fileIconAfter && dirIconBefore === dirIconAfter
+              && diffPixels(fileRepBefore, render(fileIconAfter), x: 0..<64, y: 0..<64) == 0
+              && diffPixels(dirRepBefore, render(dirIconAfter), x: 0..<64, y: 0..<64) == 0,
+              "badging symlinks does not mutate cached regular file or folder icons (issue 5449)")
+        let plainThumb = NSImage(size: NSSize(width: 96, height: 96), flipped: false) { r in
+            NSColor.systemBlue.setFill(); r.fill(); return true
+        }
+        let plainThumbRep = render(plainThumb, side: 96)
+        let badgedThumbRep = render(display.withLinkBadge(plainThumb), side: 96)
+        check(diffPixels(plainThumbRep, badgedThumbRep, x: 0..<48, y: 48..<96) > 50
+              && diffPixels(plainThumbRep, render(plainThumb, side: 96), x: 0..<96, y: 0..<96) == 0,
+              "withLinkBadge badges a thumbnail at bottom-left without mutating it (issue 5449)")
         done()
     }
 

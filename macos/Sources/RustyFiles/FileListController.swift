@@ -2498,13 +2498,14 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             cell.imageView?.image = display.icon(item, path: path)
             // Settings › Show thumbnails: a picture or video shows itself in the row, as in the tiles
             if AppSettings.showThumbnails, AppSettings.detailsThumbnails, !item.isDir, archive == nil, !path.isEmpty {
+                let isLink = item.link
                 if let thumb = ThumbnailCache.shared.cached(thumbKey) {
-                    cell.imageView?.image = thumb
+                    cell.imageView?.image = isLink ? display.withLinkBadge(thumb) : thumb
                 } else {
                     let scale = tableView.window?.backingScaleFactor ?? 2
-                    ThumbnailCache.shared.request(path, key: thumbKey, scale: scale) { [weak cell] image in
-                        guard let cell, cell.thumbPath == thumbKey else { return }
-                        cell.imageView?.image = image
+                    ThumbnailCache.shared.request(path, key: thumbKey, scale: scale) { [weak cell, weak self] image in
+                        guard let self, let cell, cell.thumbPath == thumbKey else { return }
+                        cell.imageView?.image = isLink ? self.display.withLinkBadge(image) : image
                     }
                 }
             }
@@ -2975,17 +2976,18 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         tile.onStripedLine = { [weak self, weak item] in item.map { self?.onStripedLine($0) ?? false } ?? false }
         let thumbKey = ThumbnailCache.key(path, size: entry.size, modifiedMs: entry.modifiedMs)
         item.thumbKey = thumbKey
+        let isLink = entry.link
         if AppSettings.showThumbnails, let thumb = ThumbnailCache.shared.cached(thumbKey) {
-            tile.picture.image = thumb
+            tile.picture.image = isLink ? display.withLinkBadge(thumb) : thumb
             tile.isThumbnail = true
         } else {
             tile.picture.image = display.icon(entry, path: path)
             tile.isThumbnail = false
             if !entry.isDir && AppSettings.showThumbnails && archive == nil {
                 let scale = collectionView.window?.backingScaleFactor ?? 2
-                ThumbnailCache.shared.request(path, key: thumbKey, scale: scale) { [weak item] image in
-                    guard let item, item.thumbKey == thumbKey else { return }
-                    item.tile.picture.image = image
+                ThumbnailCache.shared.request(path, key: thumbKey, scale: scale) { [weak item, weak self] image in
+                    guard let self, let item, item.thumbKey == thumbKey else { return }
+                    item.tile.picture.image = isLink ? self.display.withLinkBadge(image) : image
                     item.tile.isThumbnail = true
                 }
             } else if entry.isDir && AppSettings.showThumbnails && archive == nil && !display.isPackage(entry)
@@ -2993,9 +2995,9 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
                 // a plain folder previews its contents (issue 3249); a package or a folder with an
                 // icon of its own keeps that icon, already set above
                 let scale = collectionView.window?.backingScaleFactor ?? 2
-                ThumbnailCache.shared.requestFolderPreview(path, key: thumbKey, scale: scale) { [weak item] image in
-                    guard let item, item.thumbKey == thumbKey else { return }
-                    item.tile.picture.image = image
+                ThumbnailCache.shared.requestFolderPreview(path, key: thumbKey, scale: scale) { [weak item, weak self] image in
+                    guard let self, let item, item.thumbKey == thumbKey else { return }
+                    item.tile.picture.image = isLink ? self.display.withLinkBadge(image) : image
                     item.tile.isThumbnail = true
                 }
             }

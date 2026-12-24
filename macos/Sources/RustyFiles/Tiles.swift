@@ -325,7 +325,8 @@ final class TileView: HoverView, NSViewToolTipOwner {
         let boxX = (bounds.width - box) / 2
         picture.frame = NSRect(x: boxX + 2, y: 4 + 2, width: TileMetrics.visual, height: TileMetrics.visual)
         let b = max(16, min(28, TileMetrics.visual / 4))
-        badge.frame = NSRect(x: picture.frame.minX + 4, y: picture.frame.maxY - b - 4, width: b, height: b)
+        // keep bottom-left free for the symlink arrow badge (issue 5449)
+        badge.frame = NSRect(x: picture.frame.maxX - b - 4, y: picture.frame.maxY - b - 4, width: b, height: b)
         let under: CGFloat = TileMetrics.compact ? 1 : 4
         let lw = bounds.width - 8
         if showsFullName && style == .tiles {
