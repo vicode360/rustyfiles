@@ -82,7 +82,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     private var geometry = ListGeometry()
     /// The glass lens under the selected row when exactly one row is selected; it slides from
     /// row to row. A 30 px row gets a capsule (glass.rs `LensShape::Row`).
-    private let listLens = LensView(cornerRadius: Metrics.rowHeight / 2)
+    private let listLens = LensView(cornerRadius: Metrics.rowHeight / 2, tinted: true)
 
     private var displayedFolder: Folder?
     var folder: Folder? { card.blocksFileInteraction ? nil : displayedFolder }
@@ -906,8 +906,14 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             card.applyBackground()
         case "compactItems":
             table.rowHeight = Metrics.rowHeight
+            listLens.cornerRadius = Metrics.rowHeight / 2
             tileSizeChanged()
             reloadItems()
+            placeListLens(animated: false)
+        case "accent", "theme", "material", "surfaceWash":
+            listLens.applyAppearance()
+            if folder != nil { reloadItems() }
+            placeListLens(animated: false)
         case "fontFamily", "textPercent":
             table.rowHeight = Metrics.rowHeight
             reloadItems()
@@ -1150,6 +1156,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             r.size.height -= GroupMetrics.header
         }
         let box = NSRect(x: 6, y: r.minY, width: table.bounds.width - 6 - (6 + geometry.gutter), height: r.height)
+        listLens.applyAppearance()
         listLens.move(to: box, animated: animated && !table.inLiveResize)
     }
 

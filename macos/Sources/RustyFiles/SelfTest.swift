@@ -329,10 +329,12 @@ enum SelfTest {
             let savedMaterial = d.object(forKey: "material")
             let savedWash = d.object(forKey: "surfaceWash")
             let savedAccent = d.object(forKey: "accent")
+            let savedTheme = d.object(forKey: "theme")
             defer {
                 if let savedMaterial { d.set(savedMaterial, forKey: "material") } else { d.removeObject(forKey: "material") }
                 if let savedWash { d.set(savedWash, forKey: "surfaceWash") } else { d.removeObject(forKey: "surfaceWash") }
                 if let savedAccent { d.set(savedAccent, forKey: "accent") } else { d.removeObject(forKey: "accent") }
+                if let savedTheme { d.set(savedTheme, forKey: "theme") } else { d.removeObject(forKey: "theme") }
                 Palette.invalidate()
             }
             d.set(50, forKey: "surfaceWash")
@@ -383,7 +385,48 @@ enum SelfTest {
             darkLens.applyAppearance()
             check(lightLens.style == .regular, "light lens uses frosted regular glass")
             check(darkLens.style == .clear, "dark lens keeps clear glass")
+            check(lightLens.tintColor == nil && darkLens.tintColor == nil, "plain lens stays untinted")
             check(Palette.of(darkHost).dark, "darkAqua view resolves dark palette")
+
+            // 0e. single-row selection lens follows the accent colour and stays readable (issue 4830)
+            let selLightLens = LensView(cornerRadius: 15, tinted: true)
+            selLightLens.appearance = NSAppearance(named: .aqua)
+            let selDarkLens = LensView(cornerRadius: 15, tinted: true)
+            selDarkLens.appearance = NSAppearance(named: .darkAqua)
+            d.set("#0078D4", forKey: "accent")
+            Palette.invalidate()
+            selLightLens.applyAppearance()
+            selDarkLens.applyAppearance()
+            let blueTint = selLightLens.tintColor?.usingColorSpace(.sRGB)
+            let darkBlueTint = selDarkLens.tintColor?.usingColorSpace(.sRGB)
+            check(blueTint != nil, "tinted light lens carries the accent colour")
+            check(darkBlueTint != nil, "tinted dark lens carries the accent colour")
+            d.set("#E3008C", forKey: "accent")
+            Palette.invalidate()
+            selLightLens.applyAppearance()
+            selDarkLens.applyAppearance()
+            let pinkTint = selLightLens.tintColor?.usingColorSpace(.sRGB)
+            let darkPinkTint = selDarkLens.tintColor?.usingColorSpace(.sRGB)
+            check(pinkTint != nil && pinkTint != blueTint, "tinted light lens updates when the accent colour changes")
+            check(darkPinkTint != nil && darkPinkTint != darkBlueTint, "tinted dark lens updates when the accent colour changes")
+
+            for (themeName, host, baseBg) in [
+                ("light", lightHost, darkWallpaper),
+                ("dark", darkHost, Palette.hex(0x141414)),
+                ("black", darkHost, Palette.hex(0x000000)),
+            ] {
+                d.set(themeName, forKey: "theme")
+                for hex in AppSettings.swatches + [0x003E8F] {
+                    d.set(String(format: "#%06X", hex), forKey: "accent")
+                    Palette.invalidate()
+                    let p = Palette.of(host)
+                    let surfaceBase = themeName == "light" ? Palette.composite(p.windowBg, over: baseBg) : baseBg
+                    let contentSurface = Palette.composite(p.contentBg, over: surfaceBase)
+                    let rowSurface = Palette.composite(p.lensSelectionTint, over: contentSurface)
+                    check(Palette.contrastRatio(p.text, over: rowSurface) >= 4.5, String(format: "%@ tinted lens text contrast on #%06X", themeName, hex))
+                    check(Palette.contrastRatio(p.textSecondary, over: rowSurface) >= 4.5, String(format: "%@ tinted lens secondary text contrast on #%06X", themeName, hex))
+                }
+            }
         }
 
         // 1. copy a file and a folder: both arrive whole
